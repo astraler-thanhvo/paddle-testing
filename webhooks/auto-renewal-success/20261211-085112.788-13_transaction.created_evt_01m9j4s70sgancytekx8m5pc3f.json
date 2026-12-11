@@ -1,0 +1,150 @@
+{
+  "received_at": "2026-12-11T08:51:12.788Z",
+  "test_case": "auto-renewal-success",
+  "signature_valid": true,
+  "response_status": 200,
+  "payload": {
+    "data": {
+      "id": "txn_01m9j4s6rxwnk6w3bx6yxrpya7",
+      "items": [
+        {
+          "price": {
+            "id": "pri_01jyjypfts5zngzd3k5v7ry34q",
+            "name": "1 month plan",
+            "type": "standard",
+            "status": "active",
+            "quantity": {
+              "maximum": 999999,
+              "minimum": 1
+            },
+            "tax_mode": "internal",
+            "created_at": "2025-06-25T07:09:07.289248Z",
+            "product_id": "pro_01jyjyjb1cxg9egj958zrmkgph",
+            "unit_price": {
+              "amount": "1999",
+              "currency_code": "USD"
+            },
+            "updated_at": "2025-07-18T01:20:48.323623Z",
+            "custom_data": null,
+            "description": "landing page",
+            "trial_period": null,
+            "billing_cycle": {
+              "interval": "month",
+              "frequency": 1
+            },
+            "unit_price_overrides": []
+          },
+          "price_id": "pri_01jyjypfts5zngzd3k5v7ry34q",
+          "quantity": 1,
+          "proration": null
+        }
+      ],
+      "origin": "subscription_recurring",
+      "status": "billed",
+      "details": {
+        "totals": {
+          "fee": null,
+          "tax": "163",
+          "total": "1999",
+          "credit": "0",
+          "balance": "1999",
+          "discount": "0",
+          "earnings": null,
+          "subtotal": "1836",
+          "grand_total": "1999",
+          "currency_code": "USD",
+          "grand_total_tax": "163",
+          "credit_to_balance": "0"
+        },
+        "line_items": [
+          {
+            "id": "txnitm_01m9j4s6zf0my9zdzt6kjhrktk",
+            "totals": {
+              "tax": "163",
+              "total": "1999",
+              "discount": "0",
+              "subtotal": "1836"
+            },
+            "item_id": null,
+            "product": {
+              "id": "pro_01jyjyjb1cxg9egj958zrmkgph",
+              "name": "DMV",
+              "type": "standard",
+              "status": "active",
+              "image_url": "",
+              "created_at": "2025-06-25T07:06:51.308Z",
+              "updated_at": "2025-06-25T07:09:19.552Z",
+              "custom_data": null,
+              "description": "",
+              "tax_category": "standard",
+              "consents_required": []
+            },
+            "price_id": "pri_01jyjypfts5zngzd3k5v7ry34q",
+            "quantity": 1,
+            "tax_rate": "0.08875",
+            "unit_totals": {
+              "tax": "163",
+              "total": "1999",
+              "discount": "0",
+              "subtotal": "1836"
+            },
+            "is_tax_exempt": false,
+            "revised_tax_exempted": false
+          }
+        ],
+        "payout_totals": null,
+        "tax_rates_used": [
+          {
+            "totals": {
+              "tax": "163",
+              "total": "1999",
+              "discount": "0",
+              "subtotal": "1836"
+            },
+            "tax_rate": "0.08875"
+          }
+        ],
+        "adjusted_totals": {
+          "fee": null,
+          "tax": "163",
+          "total": "1999",
+          "earnings": null,
+          "subtotal": "1836",
+          "grand_total": "1999",
+          "retained_fee": "0",
+          "currency_code": "USD",
+          "grand_total_tax": "163"
+        },
+        "adjusted_payout_totals": null
+      },
+      "checkout": {
+        "url": "https://gannet-deep-gradually.ngrok-free.app?_ptxn=txn_01m9j4s6rxwnk6w3bx6yxrpya7"
+      },
+      "payments": [],
+      "billed_at": "2026-12-11T08:51:11.773199637Z",
+      "address_id": "add_01m9j2vgv5tqmmvvzp9k21zmt6",
+      "created_at": "2026-12-11T08:51:12.008127662Z",
+      "invoice_id": null,
+      "revised_at": null,
+      "updated_at": "2026-12-11T08:51:12.008127662Z",
+      "business_id": null,
+      "custom_data": null,
+      "customer_id": "ctm_01m9j2vg5t44tb33p8qxqjhr44",
+      "discount_id": null,
+      "receipt_data": null,
+      "currency_code": "USD",
+      "billing_period": {
+        "ends_at": "2027-01-11T08:50:48.805Z",
+        "starts_at": "2026-12-11T08:50:48.805Z"
+      },
+      "invoice_number": null,
+      "billing_details": null,
+      "collection_mode": "automatic",
+      "subscription_id": "sub_01m9j2vvghkzc1sfxp9k3vph24"
+    },
+    "event_id": "evt_01m9j4s70sgancytekx8m5pc3f",
+    "event_type": "transaction.created",
+    "occurred_at": "2026-12-11T08:51:12.025610Z",
+    "notification_id": "ntf_01m9j4s7bzqrsepjq168e42p7h"
+  }
+}

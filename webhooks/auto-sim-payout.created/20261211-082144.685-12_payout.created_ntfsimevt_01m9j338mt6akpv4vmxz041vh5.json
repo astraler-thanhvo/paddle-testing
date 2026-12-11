@@ -1,0 +1,19 @@
+{
+  "received_at": "2026-12-11T08:21:44.685Z",
+  "test_case": "auto-sim-payout.created",
+  "signature_valid": true,
+  "response_status": 200,
+  "payload": {
+    "event_id": "ntfsimevt_01m9j338mt6akpv4vmxz041vh5",
+    "event_type": "payout.created",
+    "occurred_at": "2026-12-11T08:21:44.218381Z",
+    "notification_id": "ntfsimntf_01m9j338pr1arjrgpkf4k1awdg",
+    "data": {
+      "id": "payout_01gsz4vmqbjk3x4vvtafffd540",
+      "amount": "10000",
+      "status": "unpaid",
+      "currency_code": "USD",
+      "remittance_reference": "10374"
+    }
+  }
+}

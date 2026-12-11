@@ -1,0 +1,484 @@
+// End-to-end run that triggers every tracked webhook against the Paddle sandbox.
+// Requires the server (`bun run dev`) running and Paddle delivering webhooks to it.
+//
+//   bun scripts/e2e.ts
+//
+// Order: create subscriptions via headless checkout → start the 30-minute timers
+// (fast-forward renewals / scheduled changes) → run instant cases and simulations
+// while waiting → wait for the timed webhooks → print coverage.
+
+import { chromium, type Browser, type Page } from "playwright";
+import type { CoverageResponse, WebhookSummary } from "../src/shared/types";
+import type { PaddleEntity, PaddleList, NotificationSetting, SimulationRun, Subscription, Transaction } from "../src/shared/paddle-types";
+
+const BASE = `http://localhost:${process.env.PORT ?? 3000}`;
+const RUN_ID = new Date().toISOString().slice(5, 16).replace(/[-:T]/g, ""); // MMDDHHmm
+
+/** Prices from this sandbox account; override with env vars for another account. */
+const PRICES = {
+  monthly: process.env.E2E_PRICE_MONTHLY ?? "pri_01jyjypfts5zngzd3k5v7ry34q", // DMV 19.99/month
+  trial: process.env.E2E_PRICE_TRIAL ?? "pri_01jyz9dqqtyb4e0mn1eftxqb0b", // DMV 7.99/week, 3-day trial
+  oneTime: process.env.E2E_PRICE_ONE_TIME ?? "pri_01k0qxs10p01bkbmmt0fecs6wn", // one-time 19.99
+};
+const CARDS = {
+  success: "4242424242424242",
+  declined: "4000000000000002",
+  /** First payment succeeds, later ones (renewals) decline. */
+  failsLater: "4000002760003184",
+};
+const FAST_FORWARD_MINUTES = 31;
+/** Extra time Paddle sandbox may need after next_billed_at before webhooks arrive. */
+const TIMER_GRACE_MINUTES = 25;
+
+// ---------------------------------------------------------------- helpers
+
+const log = (msg: string) => console.log(`[${new Date().toLocaleTimeString()}] ${msg}`);
+
+async function api<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(`${BASE}/api/v1${path}`, {
+    method,
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const json = await res.json();
+  if (!res.ok) throw new Error(`${method} ${path} → ${res.status} ${JSON.stringify(json)}`);
+  return json as T;
+}
+
+/** Sets the global label and pins the given entities to it. */
+async function label(testCase: string, ...entityIds: string[]) {
+  await api("PUT", "/settings", { testCase });
+  for (const id of entityIds) await api("PUT", `/entity-labels/${id}`, { test_case: testCase });
+}
+
+/** Id of the newest stored webhook; pass as `after` to only wait for webhooks caused by the next action. */
+async function lastWebhookId(): Promise<number> {
+  return (await api<WebhookSummary[]>("GET", "/webhooks?limit=1"))[0]?.id ?? 0;
+}
+
+async function waitForWebhook(
+  eventType: string,
+  filter: Record<string, string>,
+  { timeoutMs = 90_000, after = 0 } = {},
+): Promise<WebhookSummary> {
+  const query = new URLSearchParams({ event_type: eventType, ...filter, limit: "50" });
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const match = (await api<WebhookSummary[]>("GET", `/webhooks?${query}`)).find((w) => w.id > after);
+    if (match) return match;
+    await Bun.sleep(3000);
+  }
+  throw new Error(`timed out waiting for ${eventType} ${JSON.stringify(filter)}`);
+}
+
+/** Runs a subscription action and waits for the webhook it should cause. */
+async function actAndExpect(subscriptionId: string, action: string, body: object, expectedEvent: string) {
+  const after = await lastWebhookId();
+  await subAction(subscriptionId, action, body);
+  await waitForWebhook(expectedEvent, { subscription_id: subscriptionId }, { after });
+}
+
+const results: { step: string; ok: boolean; detail?: string }[] = [];
+
+async function step<T>(name: string, fn: () => Promise<T>): Promise<T | undefined> {
+  log(`▶ ${name}`);
+  try {
+    const value = await fn();
+    results.push({ step: name, ok: true });
+    return value;
+  } catch (e) {
+    const detail = (e as Error).message;
+    results.push({ step: name, ok: false, detail });
+    log(`  ✘ ${detail}`);
+    return undefined;
+  }
+}
+
+function createTransaction(key: string, priceId: string, mode: "checkout" | "invoice" = "checkout") {
+  return api<PaddleEntity<Transaction>>("POST", "/paddle/transactions", {
+    email: `pt-auto+${RUN_ID}-${key}@example.com`,
+    items: [{ price_id: priceId, quantity: 1 }],
+    mode,
+  }).then((r) => r.data);
+}
+
+const subAction = (id: string, action: string, body: object = {}) =>
+  api<PaddleEntity<Subscription>>("POST", `/paddle/subscriptions/${id}/${action}`, body);
+
+// ---------------------------------------------------------------- headless checkout
+
+const CHECKOUT_DONE = ["checkout.completed"];
+const CHECKOUT_FAILED = ["checkout.payment.failed", "checkout.payment.error", "checkout.error"];
+
+/** Some sandbox cards (e.g. 4000 0027 6000 3184) show a mock 3DS page in a nested iframe: approve it. */
+async function approveMock3ds(page: Page) {
+  for (const frame of page.frames()) {
+    const approve = frame.getByRole("button", { name: "Approve", exact: true });
+    if (await approve.isVisible().catch(() => false)) {
+      await approve.click();
+      return;
+    }
+  }
+}
+
+/** Pays a transaction through the Paddle.js overlay; returns the outcome reported by Paddle.js. */
+async function payCheckout(browser: Browser, txnId: string, card: string): Promise<"completed" | "failed"> {
+  const page = await browser.newPage();
+  try {
+    await page.goto(`${BASE}/checkout?txn=${txnId}`);
+    const frame = page.frameLocator('iframe[src*="paddle.com"]').first();
+    await frame.getByRole("textbox", { name: "Card number" }).fill(card, { timeout: 30_000 });
+    await frame.getByRole("textbox", { name: "Card holder" }).fill("PT Auto");
+    await frame.getByRole("textbox", { name: "Expiry" }).fill("12 / 30");
+    await frame.getByRole("textbox", { name: "CVV" }).fill("100");
+    // Anchored so it never matches the PayPal button.
+    await frame.getByRole("button", { name: /^(subscribe now|start .*trial|pay now|pay \$.*|buy now)$/i }).click();
+
+    const deadline = Date.now() + 90_000;
+    while (Date.now() < deadline) {
+      const names = await page.evaluate(() => window.checkoutEvents.map((e) => e.name ?? ""));
+      if (names.some((n) => CHECKOUT_DONE.includes(n))) return "completed";
+      if (names.some((n) => CHECKOUT_FAILED.includes(n))) return "failed";
+      await approveMock3ds(page);
+      await Bun.sleep(1000);
+    }
+    throw new Error("checkout did not finish within 90s");
+  } catch (e) {
+    await page.screenshot({ path: `data/e2e-${RUN_ID}-${txnId}.png` }).catch(() => {});
+    throw e;
+  } finally {
+    await page.close();
+  }
+}
+
+/** Creates a checkout, pays it and returns the resulting subscription + checkout transaction. */
+async function subscribe(browser: Browser, testCase: string, key: string, priceId: string, card: string) {
+  const txn = await createTransaction(key, priceId);
+  await label(testCase, txn.id);
+  const outcome = await payCheckout(browser, txn.id, card);
+  if (outcome !== "completed") throw new Error(`checkout ${txn.id} ${outcome}`);
+  const created = await waitForWebhook("subscription.created", { transaction_id: txn.id });
+  const subscriptionId = created.entity_id!;
+  await label(testCase, subscriptionId);
+  log(`  ${testCase}: ${subscriptionId} (checkout ${txn.id})`);
+  return { subscriptionId, checkoutTxnId: txn.id };
+}
+
+// ---------------------------------------------------------------- chargebacks
+// Chargeback adjustments are read-only in the API (only Paddle creates them when a card issuer
+// reports a dispute) and sandbox has no dispute test card. So they are sent as single-event
+// simulations whose payload is a real refund adjustment with the action changed.
+
+const randomId = (prefix: string) =>
+  prefix + "_" + Array.from(crypto.getRandomValues(new Uint8Array(26)), (b) => "0123456789abcdefghjkmnpqrstvwxyz"[b % 32]).join("");
+
+type AdjustmentPayload = Record<string, unknown> & { id: string; payout_totals?: Record<string, unknown> | null };
+
+/** Latest real adjustment.created payload (from a refund), used as the shape template. */
+async function adjustmentTemplate(): Promise<AdjustmentPayload> {
+  const [latest] = await api<WebhookSummary[]>("GET", "/webhooks?event_type=adjustment.created&limit=20").then((rows) =>
+    rows.filter((r) => r.signature_valid && !r.test_case?.startsWith("auto-chargeback")),
+  );
+  if (!latest) throw new Error("no real adjustment.created webhook to use as template; run a refund first");
+  const detail = await api<{ payload: { data: AdjustmentPayload } }>("GET", `/webhooks/${latest.id}`);
+  return detail.payload.data;
+}
+
+function chargebackAdjustment(template: AdjustmentPayload, action: string, reason: string): AdjustmentPayload {
+  const now = new Date().toISOString();
+  const isChargeback = action === "chargeback" || action === "chargeback_warning";
+  return {
+    ...template,
+    id: randomId("adj"),
+    action,
+    type: "full",
+    status: "approved",
+    reason,
+    created_at: now,
+    updated_at: now,
+    payout_totals: template.payout_totals && {
+      ...template.payout_totals,
+      ...(isChargeback ? { chargeback_fee: { amount: "1500", original: null } } : {}),
+    },
+  };
+}
+
+async function runChargebacks() {
+  const destination = await findSimulationDestination();
+  if (!destination) return;
+  const template = await step("chargeback: load adjustment template", adjustmentTemplate);
+  if (!template) return;
+
+  const flows: [string, [action: string, reason: string][]][] = [
+    ["auto-chargeback", [["chargeback", "fraudulent"]]],
+    ["auto-chargeback-warning-then-chargeback", [["chargeback_warning", "fraudulent"], ["chargeback", "fraudulent"]]],
+    ["auto-chargeback-warning-reversed", [["chargeback_warning", "fraudulent"], ["chargeback_warning_reverse", "warning withdrawn"]]],
+    ["auto-chargeback-reversed", [["chargeback", "product_not_received"], ["chargeback_reverse", "dispute won"]]],
+  ];
+  for (const [testCase, adjustments] of flows) {
+    for (const [action, reason] of adjustments) {
+      await step(`simulate ${testCase}: ${action}`, () =>
+        runSimulation(destination.id, testCase, "adjustment.created", { payload: chargebackAdjustment(template, action, reason) }));
+    }
+  }
+  await label("");
+}
+
+// ---------------------------------------------------------------- scenarios
+
+type Sub = { subscriptionId: string; checkoutTxnId: string };
+
+async function runSimulation(
+  destinationId: string,
+  testCase: string,
+  type: string,
+  opts: { config?: object; payload?: { id: string } } = {},
+) {
+  // Pin the custom entity too, so its webhook is labeled even if its transaction_id is pinned elsewhere.
+  await label(testCase, ...(opts.payload ? [opts.payload.id] : []));
+  const { simulationId, run } = await api<{ simulationId: string; run: SimulationRun }>("POST", "/paddle/simulations", {
+    notification_setting_id: destinationId,
+    type,
+    ...opts,
+  });
+  // Keep the label until every simulated event has been delivered.
+  for (let i = 0; i < 40; i++) {
+    const r = await api<PaddleEntity<SimulationRun>>("GET", `/paddle/simulations/${simulationId}/runs/${run.id}`);
+    if (r.data.status !== "pending") {
+      // "aborted" = destination isn't subscribed to that event (e.g. payment_method.saved): not a failure here.
+      const failed = r.data.events?.filter((e) => e.status === "failed") ?? [];
+      if (failed.length) throw new Error(`${failed.length} simulated events not delivered: ${failed.map((e) => e.event_type).join(", ")}`);
+      return;
+    }
+    await Bun.sleep(3000);
+  }
+  throw new Error("simulation run still pending");
+}
+
+/** Manual invoice: billed (Paddle also creates a manually-collected subscription), then canceled. */
+async function runInvoiceCase() {
+  await step("manual invoice billed + canceled", async () => {
+    const txn = await createTransaction("invoice", PRICES.monthly, "invoice");
+    await label("auto-invoice-manual", txn.id);
+    await waitForWebhook("transaction.billed", { transaction_id: txn.id });
+    await api("POST", `/paddle/transactions/${txn.id}/cancel`);
+    await waitForWebhook("transaction.canceled", { transaction_id: txn.id });
+    const sub = await waitForWebhook("subscription.created", { transaction_id: txn.id }, { timeoutMs: 30_000 }).catch(() => null);
+    if (sub?.entity_id) {
+      await label("auto-invoice-manual", sub.entity_id);
+      await subAction(sub.entity_id, "cancel", { effective_from: "immediately" });
+    }
+  });
+}
+
+/** Active destination pointing at this app that accepts simulated traffic. */
+async function findSimulationDestination(): Promise<NotificationSetting | undefined> {
+  const destinations = await api<PaddleList<NotificationSetting>>("GET", "/paddle/notification-settings");
+  const destination = destinations.data.find(
+    (d) => d.active && d.traffic_source !== "platform" && d.destination.endsWith("/api/v1/webhook"),
+  );
+  if (!destination) {
+    results.push({ step: "simulations", ok: false, detail: "no active destination with traffic_source simulation/all" });
+  }
+  return destination;
+}
+
+/** Simulations use demo payloads (no entities), so they never mix with the real subscriptions. */
+async function runSimulations() {
+  const destination = await findSimulationDestination();
+  if (!destination) return;
+  for (const type of ["subscription.imported", "payout.created", "payout.paid"]) {
+    await step(`simulate ${type}`, () => runSimulation(destination.id, `auto-sim-${type}`, type));
+  }
+  const renewals: [string, object][] = [
+    ["failed-canceled", { payment_outcome: "failed", dunning_exhausted_action: "subscription_canceled" }],
+    ["failed-paused", { payment_outcome: "failed", dunning_exhausted_action: "subscription_paused" }],
+    ["recovered-existing", { payment_outcome: "recovered_existing_payment_method" }],
+    ["recovered-updated", { payment_outcome: "recovered_updated_payment_method" }],
+  ];
+  for (const [name, options] of renewals) {
+    await step(`simulate renewal ${name}`, () =>
+      runSimulation(destination.id, `auto-sim-renewal-${name}`, "subscription_renewal", { config: { subscription_renewal: { options } } }));
+  }
+  await label("");
+}
+
+async function main() {
+  log(`E2E run ${RUN_ID} against ${BASE}`);
+  const browser = await chromium.launch({ headless: true });
+  const subs: Partial<Record<"renew" | "cancelEnd" | "pauseEnd" | "failsLater" | "trial", Sub>> = {};
+
+  // ---- 1. subscriptions that need the 30-minute timer, created first
+  subs.renew = await step("checkout: renewal-success sub", () =>
+    subscribe(browser, "auto-renewal-success", "renew", PRICES.monthly, CARDS.success));
+  subs.cancelEnd = await step("checkout: cancel-at-period-end sub", () =>
+    subscribe(browser, "auto-cancel-at-period-end", "cancel-end", PRICES.monthly, CARDS.success));
+  subs.pauseEnd = await step("checkout: pause-at-period-end sub", () =>
+    subscribe(browser, "auto-pause-at-period-end", "pause-end", PRICES.monthly, CARDS.success));
+  subs.failsLater = await step("checkout: renewal-payment-failed sub (card 3184)", () =>
+    subscribe(browser, "auto-renewal-payment-failed", "fails-later", PRICES.monthly, CARDS.failsLater));
+
+  // ---- 2. start timers (schedule change first: nothing can change once renewal is <30 min away)
+  if (subs.cancelEnd) {
+    const id = subs.cancelEnd.subscriptionId;
+    await step("schedule cancel at period end", () => subAction(id, "cancel", { effective_from: "next_billing_period" }));
+    await step("fast-forward cancel-at-period-end", () => subAction(id, "fast-forward", { minutes: FAST_FORWARD_MINUTES }));
+  }
+  if (subs.pauseEnd) {
+    const id = subs.pauseEnd.subscriptionId;
+    await step("schedule pause at period end", () => subAction(id, "pause", { effective_from: "next_billing_period" }));
+    await step("fast-forward pause-at-period-end", () => subAction(id, "fast-forward", { minutes: FAST_FORWARD_MINUTES }));
+  }
+  for (const key of ["renew", "failsLater"] as const) {
+    const sub = subs[key];
+    if (sub) await step(`fast-forward ${key}`, () => subAction(sub.subscriptionId, "fast-forward", { minutes: FAST_FORWARD_MINUTES }));
+  }
+  const timersDueAt = Date.now() + FAST_FORWARD_MINUTES * 60_000;
+  const timersMark = await lastWebhookId();
+  log(`timers due at ${new Date(timersDueAt).toLocaleTimeString()}`);
+
+  // ---- 3. instant cases while waiting
+  await step("checkout declined + cancel transaction", async () => {
+    const txn = await createTransaction("declined", PRICES.monthly);
+    await label("auto-checkout-declined", txn.id);
+    const outcome = await payCheckout(browser, txn.id, CARDS.declined);
+    if (outcome !== "failed") throw new Error(`expected decline, got ${outcome}`);
+    await waitForWebhook("transaction.payment_failed", { transaction_id: txn.id });
+    await api("POST", `/paddle/transactions/${txn.id}/cancel`);
+    await waitForWebhook("transaction.canceled", { transaction_id: txn.id });
+  });
+
+  subs.trial = await step("checkout: trial sub", () =>
+    subscribe(browser, "auto-trial-lifecycle", "trial", PRICES.trial, CARDS.success));
+  if (subs.trial) {
+    const id = subs.trial.subscriptionId;
+    await step("trial: expect subscription.trialing", () => waitForWebhook("subscription.trialing", { subscription_id: id }));
+    await step("trial: activate", () => actAndExpect(id, "activate", {}, "subscription.activated"));
+    await step("trial: upgrade to monthly (prorated_immediately)", () =>
+      actAndExpect(id, "items", { items: [{ price_id: PRICES.monthly, quantity: 1 }], proration_billing_mode: "prorated_immediately" }, "transaction.completed"));
+    await step("one-time charge now", () =>
+      actAndExpect(id, "charge", { items: [{ price_id: PRICES.oneTime, quantity: 1 }], effective_from: "immediately" }, "transaction.completed"));
+    await step("pause now", () => actAndExpect(id, "pause", { effective_from: "immediately" }, "subscription.paused"));
+    await step("resume now", () => actAndExpect(id, "resume", {}, "subscription.resumed"));
+    await step("cancel now", () => actAndExpect(id, "cancel", { effective_from: "immediately" }, "subscription.canceled"));
+  }
+
+  if (subs.cancelEnd) {
+    const txnId = subs.cancelEnd.checkoutTxnId;
+    await step("full refund", async () => {
+      await label("auto-refund-full", txnId);
+      await api("POST", "/paddle/adjustments", { transactionId: txnId, action: "refund", type: "full", reason: "e2e full refund" });
+      await waitForWebhook("adjustment.created", { transaction_id: txnId });
+    });
+  }
+  if (subs.pauseEnd) {
+    const txnId = subs.pauseEnd.checkoutTxnId;
+    await step("partial refund", async () => {
+      await label("auto-refund-partial", txnId);
+      await api("POST", "/paddle/adjustments", { transactionId: txnId, action: "refund", type: "partial", amount: "100", reason: "e2e partial refund" });
+      await waitForWebhook("adjustment.created", { transaction_id: txnId });
+    });
+  }
+  if (subs.renew) {
+    const txnId = subs.renew.checkoutTxnId;
+    await step("revise transaction", async () => {
+      await label("auto-revise", txnId);
+      await api("POST", `/paddle/transactions/${txnId}/revise`, { customer_name: `E2E Revised ${RUN_ID}` });
+      await waitForWebhook("transaction.revised", { transaction_id: txnId });
+    });
+  }
+
+  await runInvoiceCase();
+  await runSimulations();
+  await runChargebacks();
+  await label("");
+  await browser.close();
+
+  // ---- 5. wait for the timed webhooks
+  const timeoutMs = Math.max(0, timersDueAt - Date.now()) + TIMER_GRACE_MINUTES * 60_000;
+  const timed: Promise<unknown>[] = [];
+  const waitTimed = (name: string, eventType: string, filter: Record<string, string>) =>
+    timed.push(step(name, () => waitForWebhook(eventType, filter, { timeoutMs, after: timersMark })));
+  log(`waiting up to ${Math.round(timeoutMs / 60_000)} minutes for renewals / scheduled changes / refund approval`);
+  if (subs.renew) waitTimed("renewal completed", "transaction.completed", { subscription_id: subs.renew.subscriptionId });
+  if (subs.cancelEnd) waitTimed("scheduled cancel applied", "subscription.canceled", { subscription_id: subs.cancelEnd.subscriptionId });
+  if (subs.pauseEnd) waitTimed("scheduled pause applied", "subscription.paused", { subscription_id: subs.pauseEnd.subscriptionId });
+  if (subs.failsLater) {
+    waitTimed("renewal payment failed", "transaction.payment_failed", { subscription_id: subs.failsLater.subscriptionId });
+    waitTimed("subscription past_due", "subscription.past_due", { subscription_id: subs.failsLater.subscriptionId });
+  }
+  waitTimed("refund approved (adjustment.updated)", "adjustment.updated", {});
+  await Promise.all(timed);
+
+  // ---- 6. cleanup: cancel subscriptions still billing (relabeled so they don't pollute scenarios)
+  for (const key of ["renew", "failsLater"] as const) {
+    const sub = subs[key];
+    if (!sub) continue;
+    await step(`cleanup: cancel ${key}`, async () => {
+      await label("auto-cleanup", sub.subscriptionId);
+      await subAction(sub.subscriptionId, "cancel", { effective_from: "immediately" });
+    });
+  }
+  await label("");
+
+  // ---- report
+  const coverage = await api<CoverageResponse>("GET", "/coverage");
+  const missing = coverage.tracked.filter((e) => e.count === 0).map((e) => e.type);
+  const report = { runId: RUN_ID, subs, results, missing };
+  await Bun.write(`data/e2e-report-${RUN_ID}.json`, JSON.stringify(report, null, 2));
+
+  console.log("\n================ E2E REPORT ================");
+  for (const r of results) console.log(`${r.ok ? "✔" : "✘"} ${r.step}${r.detail ? `  — ${r.detail}` : ""}`);
+  console.log(`\nCoverage: ${coverage.tracked.length - missing.length}/${coverage.tracked.length}`);
+  if (missing.length) console.log(`Missing: ${missing.join(", ")}`);
+  console.log(`Report: data/e2e-report-${RUN_ID}.json`);
+}
+
+/** Only the real renewal-failure flow: checkout with the "fails later" card, fast-forward, wait for dunning. */
+async function runFailsLaterOnly() {
+  log(`E2E run ${RUN_ID} (fails-later only) against ${BASE}`);
+  const browser = await chromium.launch({ headless: true });
+  const sub = await step("checkout: renewal-payment-failed sub (card 3184)", () =>
+    subscribe(browser, "auto-renewal-payment-failed", "fails-later", PRICES.monthly, CARDS.failsLater));
+  await browser.close();
+  if (sub) {
+    const id = sub.subscriptionId;
+    await step("fast-forward failsLater", () => subAction(id, "fast-forward", { minutes: FAST_FORWARD_MINUTES }));
+    const after = await lastWebhookId();
+    const timeoutMs = (FAST_FORWARD_MINUTES + TIMER_GRACE_MINUTES) * 60_000;
+    await Promise.all([
+      step("renewal payment failed", () => waitForWebhook("transaction.payment_failed", { subscription_id: id }, { timeoutMs, after })),
+      step("subscription past_due", () => waitForWebhook("subscription.past_due", { subscription_id: id }, { timeoutMs, after })),
+    ]);
+    await step("cleanup: cancel failsLater", async () => {
+      await api("PUT", `/entity-labels/${id}`, { test_case: "auto-cleanup" });
+      await subAction(id, "cancel", { effective_from: "immediately" });
+    });
+  }
+  console.log("\n================ E2E REPORT (fails-later) ================");
+  for (const r of results) console.log(`${r.ok ? "✔" : "✘"} ${r.step}${r.detail ? `  — ${r.detail}` : ""}`);
+}
+
+/** Re-runs only the instant API cases that need no checkout. */
+async function runInvoiceAndSimulationsOnly() {
+  log(`E2E run ${RUN_ID} (invoice + simulations only) against ${BASE}`);
+  await runInvoiceCase();
+  await runSimulations();
+  console.log("\n================ E2E REPORT (invoice + simulations) ================");
+  for (const r of results) console.log(`${r.ok ? "✔" : "✘"} ${r.step}${r.detail ? `  — ${r.detail}` : ""}`);
+}
+
+/** Chargebacks only. Needs at least one real adjustment.created webhook (any refund) as a template. */
+async function runChargebacksOnly() {
+  log(`E2E run ${RUN_ID} (chargebacks only) against ${BASE}`);
+  await runChargebacks();
+  console.log("\n================ E2E REPORT (chargebacks) ================");
+  for (const r of results) console.log(`${r.ok ? "✔" : "✘"} ${r.step}${r.detail ? `  — ${r.detail}` : ""}`);
+}
+
+const MODES: Record<string, () => Promise<void>> = {
+  chargebacks: runChargebacksOnly,
+  "fails-later": runFailsLaterOnly,
+  "invoice-sims": runInvoiceAndSimulationsOnly,
+};
+await (MODES[process.argv[2] ?? ""] ?? main)();

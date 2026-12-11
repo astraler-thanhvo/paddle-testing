@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Paddle Test Checkout</title>
+    <link rel="stylesheet" href="./styles.css" />
+    <script src="https://cdn.paddle.com/paddle/v2/paddle.js"></script>
+  </head>
+  <body>
+    <main class="checkout-page">
+      <h1>Test checkout</h1>
+      <p class="muted">
+        Sandbox cards: <code>4242 4242 4242 4242</code> success · <code>4000 0000 0000 0002</code> declined ·
+        <code>4000 0027 6000 3184</code> succeeds now, declines on renewals · <code>4000 0038 0000 0446</code> 3DS.
+        Any name, any future expiry, CVC <code>100</code>.
+      </p>
+      <form id="open-form" class="row">
+        <input id="txn" placeholder="txn_..." size="40" />
+        <button type="submit">Open checkout</button>
+      </form>
+      <h3>Checkout events</h3>
+      <pre id="log" class="json"></pre>
+    </main>
+    <script type="module" src="./checkout.ts"></script>
+  </body>
+</html>

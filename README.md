@@ -1,0 +1,78 @@
+# paddle-testing
+
+Dashboard + API để test subscription Paddle (sandbox) và thu thập webhook `transaction.*`, `subscription.*`, `adjustment.*`, `payout.*`.
+
+```bash
+bun install
+bun run dev        # http://localhost:3000
+bun run typecheck
+```
+
+`.env`:
+
+```
+PADDLE_API_KEY=...            # sandbox API key (bắt buộc)
+PADDLE_WEBHOOK_SECRET=...     # secret của notification destination trỏ về /api/v1/webhook
+PADDLE_CLIENT_TOKEN=test_...  # client-side token cho Paddle.js checkout
+# PADDLE_ENV=production       # mặc định sandbox
+```
+
+## Webhook
+
+- Endpoint: `POST /api/v1/webhook`. Verify `Paddle-Signature` (HMAC-SHA256, lệch tối đa 5s); webhook sai chữ ký vẫn được lưu và đánh dấu.
+- Lưu vào SQLite `data/paddle-testing.sqlite` và file JSON `webhooks/<test-case>/<time>-<seq>_<event>_<event_id>.json`.
+- Đặt **Test case label** trên header trước mỗi kịch bản; webhook không có label được lưu là `_unlabeled`.
+- Có thể cho endpoint trả 400/500 để test retry (sandbox retry 3 lần trong ~2 phút).
+
+## "Tua nhanh" thời gian
+
+| Cách | Dùng cho |
+|---|---|
+| **Fast-forward**: PATCH `next_billed_at` = now + N phút (**N ≥ 30**, giới hạn của Paddle) | Renewal thật, scheduled cancel/pause tới hạn thật |
+| Hành động API thật (cancel/pause/resume/activate/change plan/charge/refund/revise/cancel txn) | Phần lớn event |
+| Thẻ `4000 0027 6000 3184` + Fast-forward | Renewal fail **thật** → `past_due`, `payment_failed` |
+| **Simulator** (Paddle Simulations API) | Các kết cục dunning, `subscription.imported`, `payout.*` — chỉ gửi webhook, không đổi dữ liệu thật. Destination phải có traffic source `simulation`/`all` |
+
+Lưu ý của Paddle: không sửa được subscription khi renewal còn < 30 phút hoặc đang `past_due` (trừ xoá scheduled change); revise transaction chỉ 1 lần; sandbox tự approve refund mỗi ~10 phút.
+
+Thẻ sandbox: `4242 4242 4242 4242` thành công · `4000 0000 0000 0002` bị từ chối · `4000 0027 6000 3184` lần đầu OK, các lần sau bị từ chối · `4000 0038 0000 0446` 3DS.
+
+## Test tự động (E2E)
+
+Cần server đang chạy và Paddle đang gửi webhook về `/api/v1/webhook`. Lần đầu cài trình duyệt headless: `bunx playwright install chromium`.
+
+```bash
+bun scripts/e2e.ts                # toàn bộ (~35 phút, phần lớn là chờ renewal thật)
+bun scripts/e2e.ts fails-later    # chỉ renewal fail thật (thẻ 3184, có 3DS giả lập)
+bun scripts/e2e.ts invoice-sims   # invoice thủ công + simulations
+bun scripts/e2e.ts chargebacks    # chargeback qua simulator (cần đã có ít nhất 1 refund thật)
+```
+
+- Checkout được thanh toán bằng Chromium headless trên trang `/checkout` (tự bấm Approve khi gặp 3DS giả lập).
+- Mỗi kịch bản gắn label `auto-*`; entity (`txn_`/`sub_`/`adj_`) được ghim vào label qua `PUT /api/v1/entity-labels/:id`, nên webhook đến muộn (renewal sau 30 phút) vẫn vào đúng test case.
+- Price mặc định là price của sandbox hiện tại; đổi bằng `E2E_PRICE_MONTHLY`, `E2E_PRICE_TRIAL`, `E2E_PRICE_ONE_TIME`.
+- Simulator cần destination có traffic source `simulation`/`all`.
+- **Chargeback** không tạo được thật (action read-only, sandbox không có thẻ dispute): script gửi `adjustment.created` qua simulator với payload dựng từ một refund thật. Status/fee trong payload là giả định.
+- Báo cáo: `data/e2e-report-<run>.json`.
+
+## Cấu trúc
+
+```
+src/
+  server.ts            Bun.serve: dashboard + routes
+  config.ts, errors.ts, db.ts
+  shared/              type dùng chung cho API và dashboard
+  store/               SQLite: webhooks, settings, log API call
+  webhooks/            receiver (verify + lưu) và danh mục event
+  paddle/              REST client + subscriptions / transactions / notifications
+  routes/              http helpers, collector routes, paddle routes
+  dashboard/           React UI (lib/ + tabs/) và trang checkout Paddle.js
+```
+
+## API chính (`/api/v1`)
+
+- `GET /coverage`, `GET /test-cases`, `GET /webhooks?event_type=&test_case=&subscription_id=&transaction_id=&q=`, `GET /webhooks/:id`, `GET /export?test_case=`
+- `GET|PUT /settings` (`testCase`, `webhookResponseStatus`)
+- `/paddle/subscriptions/:id/{fast-forward,pause,resume,cancel,activate,remove-scheduled-change,items,charge,payment-method-transaction}`
+- `/paddle/transactions`, `/paddle/transactions/:id/{cancel,revise}`, `/paddle/adjustments`
+- `/paddle/simulations`, `/paddle/notification-settings`, `/paddle/raw` (gọi endpoint Paddle bất kỳ)
