@@ -46,11 +46,13 @@ bun scripts/e2e.ts                # toàn bộ (~35 phút, phần lớn là ch�
 bun scripts/e2e.ts fails-later    # chỉ renewal fail thật (thẻ 3184, có 3DS giả lập)
 bun scripts/e2e.ts invoice-sims   # invoice thủ công + simulations
 bun scripts/e2e.ts chargebacks    # chargeback qua simulator (cần đã có ít nhất 1 refund thật)
+bun scripts/e2e.ts plan-change    # đổi plan: upgrade, downgrade, upgrade bị từ chối thanh toán (~8 phút)
 ```
 
 - Checkout được thanh toán bằng Chromium headless trên trang `/checkout` (tự bấm Approve khi gặp 3DS giả lập).
 - Mỗi kịch bản gắn label `auto-*`; entity (`txn_`/`sub_`/`adj_`) được ghim vào label qua `PUT /api/v1/entity-labels/:id`, nên webhook đến muộn (renewal sau 30 phút) vẫn vào đúng test case.
-- Price mặc định là price của sandbox hiện tại; đổi bằng `E2E_PRICE_MONTHLY`, `E2E_PRICE_TRIAL`, `E2E_PRICE_ONE_TIME`.
+- Price mặc định là price của sandbox hiện tại; đổi bằng `E2E_PRICE_MONTHLY`, `E2E_PRICE_TRIAL`, `E2E_PRICE_ONE_TIME`, `E2E_PRICE_WEEKLY`.
+- **Đổi plan** dùng `prorated_immediately` như host: weekly → monthly (`auto-plan-upgrade`), monthly → weekly (`auto-plan-downgrade`), weekly → monthly với thẻ 3184 (`auto-plan-upgrade-payment-failed`). Report in thứ tự webhook và `origin`/totals của transaction do việc đổi plan tạo ra.
 - Simulator cần destination có traffic source `simulation`/`all`.
 - **Chargeback** không tạo được thật (action read-only, sandbox không có thẻ dispute): script gửi `adjustment.created` qua simulator với payload dựng từ một refund thật. Status/fee trong payload là giả định.
 - Báo cáo: `data/e2e-report-<run>.json`.

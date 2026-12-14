@@ -19,6 +19,7 @@ const PRICES = {
   monthly: process.env.E2E_PRICE_MONTHLY ?? "pri_01jyjypfts5zngzd3k5v7ry34q", // DMV 19.99/month
   trial: process.env.E2E_PRICE_TRIAL ?? "pri_01jyz9dqqtyb4e0mn1eftxqb0b", // DMV 7.99/week, 3-day trial
   oneTime: process.env.E2E_PRICE_ONE_TIME ?? "pri_01k0qxs10p01bkbmmt0fecs6wn", // one-time 19.99
+  weekly: process.env.E2E_PRICE_WEEKLY ?? "pri_01jyjyrtgbz8jkj363qhqmzsdw", // DMV 7.99/week, no trial
 };
 const CARDS = {
   success: "4242424242424242",
@@ -389,6 +390,7 @@ async function main() {
   }
 
   await runInvoiceCase();
+  await runPlanChanges(browser);
   await runSimulations();
   await runChargebacks();
   await label("");
@@ -476,9 +478,88 @@ async function runChargebacksOnly() {
   for (const r of results) console.log(`${r.ok ? "✔" : "✘"} ${r.step}${r.detail ? `  — ${r.detail}` : ""}`);
 }
 
+// ---------------------------------------------------------------- plan changes
+// Paddle has no upgrade/downgrade concept: a plan change replaces the subscription items, and
+// subscription.updated carries only the new items. These cases record what actually arrives
+// (order, the subscription_update transaction and its totals) for the mode the host uses.
+
+/** Waits for `untilEvent`, then keeps collecting for `tailMs` so late webhooks of the same change land too. */
+async function collectAfter(subscriptionId: string, after: number, untilEvent: string, tailMs = 60_000) {
+  await waitForWebhook(untilEvent, { subscription_id: subscriptionId }, { after });
+  await Bun.sleep(tailMs);
+  const rows = await api<WebhookSummary[]>("GET", `/webhooks?subscription_id=${subscriptionId}&limit=100`);
+  const events = rows.filter((w) => w.id > after).sort((a, b) => a.id - b.id);
+  return events.map((w) => `${w.event_type}${w.entity_status ? `(${w.entity_status})` : ""}`).join(" → ");
+}
+
+/** origin + totals of the transaction a plan change created, or a note when there is none. */
+async function planChangeTransaction(subscriptionId: string, after: number): Promise<string> {
+  const rows = await api<WebhookSummary[]>("GET", `/webhooks?event_type=transaction.created&subscription_id=${subscriptionId}&limit=20`);
+  const created = rows.find((w) => w.id > after);
+  if (!created) return "no transaction created";
+  const detail = await api<{ payload: { data: Transaction & { origin?: string; details?: { totals?: Record<string, string> } } } }>(
+    "GET",
+    `/webhooks/${created.id}`,
+  );
+  const txn = detail.payload.data;
+  const t = txn.details?.totals ?? {};
+  return `${txn.id} origin=${txn.origin} total=${t.total} credit=${t.credit} grand_total=${t.grand_total} earnings=${t.earnings}`;
+}
+
+async function changePlan(
+  browser: Browser,
+  testCase: string,
+  from: string,
+  to: string,
+  { card = CARDS.success, expectEvent = "subscription.updated" } = {},
+) {
+  const sub = await step(`checkout: ${testCase} sub`, () => subscribe(browser, testCase, testCase, from, card));
+  if (!sub) return;
+  const id = sub.subscriptionId;
+  await step(`${testCase}: change plan (prorated_immediately)`, async () => {
+    const after = await lastWebhookId();
+    await subAction(id, "items", { items: [{ price_id: to, quantity: 1 }], proration_billing_mode: "prorated_immediately" })
+      // prevent_change makes Paddle reject the PATCH itself when the charge fails; the webhooks are what we record.
+      .catch((e) => log(`  items update rejected: ${(e as Error).message}`));
+    const sequence = await collectAfter(id, after, expectEvent);
+    const txn = await planChangeTransaction(id, after);
+    log(`  ${testCase}: ${sequence}`);
+    log(`  ${testCase}: ${txn}`);
+    results.push({ step: `${testCase}: webhooks`, ok: true, detail: `${sequence} | ${txn}` });
+  });
+  await step(`cleanup: cancel ${testCase}`, async () => {
+    await label("auto-cleanup", id);
+    await subAction(id, "cancel", { effective_from: "immediately" });
+  });
+}
+
+async function runPlanChanges(browser: Browser) {
+  // Recurring total per billing period goes up → Paddle's own portal treats this as an upgrade.
+  await changePlan(browser, "auto-plan-upgrade", PRICES.weekly, PRICES.monthly);
+  // Total goes down → downgrade; with prorated_immediately Paddle credits the unused time.
+  await changePlan(browser, "auto-plan-downgrade", PRICES.monthly, PRICES.weekly);
+  // Card 3184 pays the checkout, then declines the upgrade charge: on_payment_failure=prevent_change
+  // should leave the plan unchanged, so no subscription.updated with the new price.
+  await changePlan(browser, "auto-plan-upgrade-payment-failed", PRICES.weekly, PRICES.monthly, {
+    card: CARDS.failsLater,
+    expectEvent: "transaction.payment_failed",
+  });
+  await label("");
+}
+
+async function runPlanChangesOnly() {
+  log(`E2E run ${RUN_ID} (plan changes only) against ${BASE}`);
+  const browser = await chromium.launch({ headless: true });
+  await runPlanChanges(browser);
+  await browser.close();
+  console.log("\n================ E2E REPORT (plan changes) ================");
+  for (const r of results) console.log(`${r.ok ? "✔" : "✘"} ${r.step}${r.detail ? `  — ${r.detail}` : ""}`);
+}
+
 const MODES: Record<string, () => Promise<void>> = {
   chargebacks: runChargebacksOnly,
   "fails-later": runFailsLaterOnly,
   "invoice-sims": runInvoiceAndSimulationsOnly,
+  "plan-change": runPlanChangesOnly,
 };
 await (MODES[process.argv[2] ?? ""] ?? main)();
