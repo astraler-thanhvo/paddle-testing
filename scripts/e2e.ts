@@ -18,7 +18,8 @@ const RUN_ID = new Date().toISOString().slice(5, 16).replace(/[-:T]/g, ""); // M
 const PRICES = {
   monthly: process.env.E2E_PRICE_MONTHLY ?? "pri_01jyjypfts5zngzd3k5v7ry34q", // DMV 19.99/month
   trial: process.env.E2E_PRICE_TRIAL ?? "pri_01jyz9dqqtyb4e0mn1eftxqb0b", // DMV 7.99/week, 3-day trial
-  oneTime: process.env.E2E_PRICE_ONE_TIME ?? "pri_01k0qxs10p01bkbmmt0fecs6wn", // one-time 19.99
+  oneTime: process.env.E2E_PRICE_ONE_TIME ?? "pri_01k0qxs10p01bkbmmt0fecs6wn", // one-time 19.99, tax included
+  oneTimeTaxExcluded: process.env.E2E_PRICE_ONE_TIME_TAX_EXCLUDED ?? "pri_01m9hmxr073wxx5rdv37e1cwmm", // one-time 49.99 + tax
   weekly: process.env.E2E_PRICE_WEEKLY ?? "pri_01jyjyrtgbz8jkj363qhqmzsdw", // DMV 7.99/week, no trial
   paidTrial: process.env.E2E_PRICE_PAID_TRIAL ?? "pri_01m9hnv7bb6md8za9zff75k1nj", // 0.99 for 3 days, then 9.99/month
 };
@@ -722,6 +723,69 @@ async function runPaidTrialOnly() {
   for (const r of results) console.log(`${r.ok ? "✔" : "✘"} ${r.step}${r.detail ? `  — ${r.detail}` : ""}`);
 }
 
+// ---------------------------------------------------------------- non-subscription
+// A one-time price (no billing_cycle) bought through checkout: the transaction completes with
+// subscription_id null and no subscription.* webhooks. tax_mode decides whether the list price
+// includes tax (internal) or tax is added on top (external), so the two cases differ in totals.
+
+/** Webhooks of one transaction, in arrival order. */
+async function transactionWebhooks(transactionId: string, after: number): Promise<string> {
+  const rows = await api<WebhookSummary[]>("GET", `/webhooks?transaction_id=${transactionId}&limit=100`);
+  const events = rows.filter((w) => w.id > after).sort((a, b) => a.id - b.id);
+  return events.map((w) => `${w.event_type}${w.entity_status ? `(${w.entity_status})` : ""}`).join(" → ");
+}
+
+function describeOneTimeTransaction(txn: TotalsTransaction): string {
+  const raw = txn as unknown as {
+    subscription_id: string | null;
+    billing_period: unknown;
+    items?: { price?: { id: string; tax_mode?: string; billing_cycle?: unknown; unit_price?: { amount: string } } }[];
+    details?: { totals?: Record<string, string>; line_items?: { totals?: Record<string, string> }[] };
+  };
+  const price = raw.items?.[0]?.price;
+  const t = raw.details?.totals ?? {};
+  return [
+    `${txn.id} origin=${txn.origin} subscription_id=${raw.subscription_id} billing_period=${JSON.stringify(raw.billing_period)}`,
+    `price=${price?.id} tax_mode=${price?.tax_mode} billing_cycle=${JSON.stringify(price?.billing_cycle)} unit_price=${price?.unit_price?.amount}`,
+    `subtotal=${t.subtotal} tax=${t.tax} total=${t.total} grand_total=${t.grand_total} fee=${t.fee} earnings=${t.earnings}`,
+  ].join(" | ");
+}
+
+async function runNonSubscription(browser: Browser) {
+  const cases = [
+    { testCase: "auto-non-subscription-tax-included", priceId: PRICES.oneTime },
+    { testCase: "auto-non-subscription-tax-excluded", priceId: PRICES.oneTimeTaxExcluded },
+  ];
+  for (const { testCase, priceId } of cases) {
+    await step(`${testCase}: checkout`, async () => {
+      const after = await lastWebhookId();
+      const txn = await createTransaction(testCase, priceId);
+      await label(testCase, txn.id);
+      const outcome = await payCheckout(browser, txn.id, CARDS.success);
+      if (outcome !== "completed") throw new Error(`checkout ${txn.id} ${outcome}`);
+      const hook = await waitForWebhook("transaction.completed", { transaction_id: txn.id }, { after });
+      await Bun.sleep(30_000); // let late transaction.updated webhooks land
+      const completed = await webhookTransaction(hook.id);
+      const subscriptionHooks = (await api<WebhookSummary[]>("GET", `/webhooks?test_case=${testCase}&limit=100`))
+        .filter((w) => w.id > after && w.event_type.startsWith("subscription."));
+      if (subscriptionHooks.length > 0) throw new Error(`unexpected ${subscriptionHooks.map((w) => w.event_type).join(", ")}`);
+      const detail = `${await transactionWebhooks(txn.id, after)} | ${describeOneTimeTransaction(completed)}`;
+      log(`  ${testCase}: ${detail}`);
+      results.push({ step: `${testCase}: transaction`, ok: true, detail });
+    });
+  }
+  await label("");
+}
+
+async function runNonSubscriptionOnly() {
+  log(`E2E run ${RUN_ID} (non-subscription) against ${BASE}`);
+  const browser = await chromium.launch({ headless: true });
+  await runNonSubscription(browser);
+  await browser.close();
+  console.log("\n================ E2E REPORT (non-subscription) ================");
+  for (const r of results) console.log(`${r.ok ? "✔" : "✘"} ${r.step}${r.detail ? `  — ${r.detail}` : ""}`);
+}
+
 const MODES: Record<string, () => Promise<void>> = {
   chargebacks: runChargebacksOnly,
   "fails-later": runFailsLaterOnly,
@@ -729,5 +793,6 @@ const MODES: Record<string, () => Promise<void>> = {
   "plan-change": runPlanChangesOnly,
   "downgrade-credit": runDowngradeCreditOnly,
   "paid-trial": runPaidTrialOnly,
+  "non-subscription": runNonSubscriptionOnly,
 };
 await (MODES[process.argv[2] ?? ""] ?? main)();
