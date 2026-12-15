@@ -1,0 +1,201 @@
+{
+  "received_at": "2026-12-14T10:47:23.919Z",
+  "test_case": "auto-plan-downgrade-credit",
+  "signature_valid": true,
+  "response_status": 200,
+  "payload": {
+    "data": {
+      "id": "txn_01m9t2kt5gwbcb7qfhpvscmn85",
+      "items": [
+        {
+          "price": {
+            "id": "pri_01jyjyrtgbz8jkj363qhqmzsdw",
+            "name": "1 week plan",
+            "type": "standard",
+            "status": "active",
+            "quantity": {
+              "maximum": 999999,
+              "minimum": 1
+            },
+            "tax_mode": "internal",
+            "created_at": "2025-06-25T07:10:23.755526Z",
+            "product_id": "pro_01jyjyjb1cxg9egj958zrmkgph",
+            "unit_price": {
+              "amount": "799",
+              "currency_code": "USD"
+            },
+            "updated_at": "2025-07-18T01:20:48.323623Z",
+            "custom_data": null,
+            "description": "landing page",
+            "trial_period": null,
+            "billing_cycle": {
+              "interval": "week",
+              "frequency": 1
+            },
+            "unit_price_overrides": []
+          },
+          "price_id": "pri_01jyjyrtgbz8jkj363qhqmzsdw",
+          "quantity": 1,
+          "proration": null
+        }
+      ],
+      "origin": "subscription_recurring",
+      "status": "completed",
+      "details": {
+        "totals": {
+          "fee": "70",
+          "tax": "65",
+          "total": "799",
+          "credit": "401",
+          "balance": "0",
+          "discount": "0",
+          "earnings": "296",
+          "subtotal": "734",
+          "grand_total": "398",
+          "currency_code": "USD",
+          "grand_total_tax": "32",
+          "credit_to_balance": "0"
+        },
+        "line_items": [
+          {
+            "id": "txnitm_01m9t2ktcanwh0jr0p1r4rjmhr",
+            "totals": {
+              "tax": "65",
+              "total": "799",
+              "discount": "0",
+              "subtotal": "734"
+            },
+            "item_id": null,
+            "product": {
+              "id": "pro_01jyjyjb1cxg9egj958zrmkgph",
+              "name": "DMV",
+              "type": "standard",
+              "status": "active",
+              "image_url": "",
+              "created_at": "2025-06-25T07:06:51.308Z",
+              "updated_at": "2025-06-25T07:09:19.552Z",
+              "custom_data": null,
+              "description": "",
+              "tax_category": "standard",
+              "consents_required": []
+            },
+            "price_id": "pri_01jyjyrtgbz8jkj363qhqmzsdw",
+            "quantity": 1,
+            "tax_rate": "0.08875",
+            "unit_totals": {
+              "tax": "65",
+              "total": "799",
+              "discount": "0",
+              "subtotal": "734"
+            },
+            "is_tax_exempt": false,
+            "revised_tax_exempted": false
+          }
+        ],
+        "payout_totals": {
+          "fee": "70",
+          "tax": "65",
+          "total": "799",
+          "credit": "401",
+          "balance": "0",
+          "discount": "0",
+          "earnings": "296",
+          "fee_rate": "0.05",
+          "subtotal": "734",
+          "grand_total": "398",
+          "currency_code": "USD",
+          "exchange_rate": "1",
+          "grand_total_tax": "32",
+          "credit_to_balance": "0"
+        },
+        "tax_rates_used": [
+          {
+            "totals": {
+              "tax": "65",
+              "total": "799",
+              "discount": "0",
+              "subtotal": "734"
+            },
+            "tax_rate": "0.08875"
+          }
+        ],
+        "adjusted_totals": {
+          "fee": "70",
+          "tax": "65",
+          "total": "799",
+          "earnings": "296",
+          "subtotal": "734",
+          "grand_total": "398",
+          "retained_fee": "0",
+          "currency_code": "USD",
+          "grand_total_tax": "32"
+        },
+        "adjusted_payout_totals": {
+          "fee": "70",
+          "tax": "65",
+          "total": "799",
+          "earnings": "296",
+          "subtotal": "734",
+          "retained_fee": "0",
+          "currency_code": "USD",
+          "exchange_rate": "1",
+          "chargeback_fee": {
+            "amount": "0",
+            "original": null
+          }
+        }
+      },
+      "checkout": {
+        "url": "https://gannet-deep-gradually.ngrok-free.app?_ptxn=txn_01m9t2kt5gwbcb7qfhpvscmn85"
+      },
+      "payments": [
+        {
+          "amount": "398",
+          "status": "captured",
+          "created_at": "2026-12-14T10:47:13.784878Z",
+          "error_code": null,
+          "captured_at": "2026-12-14T10:47:15.491917Z",
+          "method_details": {
+            "card": {
+              "type": "visa",
+              "last4": "4242",
+              "expiry_year": 2030,
+              "expiry_month": 12,
+              "cardholder_name": "PT Auto"
+            },
+            "type": "card",
+            "paypal": null,
+            "south_korea_local_card": null
+          },
+          "payment_method_id": "paymtd_01m9syv6zm2r0ftrraz7hd5fmy",
+          "payment_attempt_id": "8ee93cf5-f006-4047-87e9-e1f7db169adf",
+          "stored_payment_method_id": "25e2732f-be6a-433c-964f-0f825ad83296"
+        }
+      ],
+      "billed_at": "2026-12-14T10:47:13.328553Z",
+      "address_id": "add_01m9syv270y2fmynjs30s6nyrh",
+      "created_at": "2026-12-14T10:47:13.60369Z",
+      "invoice_id": "inv_01m9t2kwqhhxed8g1qhck3yj8f",
+      "revised_at": null,
+      "updated_at": "2026-12-14T10:47:16.927968272Z",
+      "business_id": null,
+      "custom_data": null,
+      "customer_id": "ctm_01m9syv0se5eb9v5e7v32afwx0",
+      "discount_id": null,
+      "receipt_data": null,
+      "currency_code": "USD",
+      "billing_period": {
+        "ends_at": "2026-12-21T10:46:36.158Z",
+        "starts_at": "2026-12-14T10:46:36.158Z"
+      },
+      "invoice_number": "47337-10065",
+      "billing_details": null,
+      "collection_mode": "automatic",
+      "subscription_id": "sub_01m9syv9v13kcapkpzcyx7twhc"
+    },
+    "event_id": "evt_01m9t2kxp9yfk5mzanz3wrcdyr",
+    "event_type": "transaction.completed",
+    "occurred_at": "2026-12-14T10:47:16.937010Z",
+    "notification_id": "ntf_01m9t2m0dshmnrrdgks4cdpxxc"
+  }
+}

@@ -20,6 +20,7 @@ const PRICES = {
   trial: process.env.E2E_PRICE_TRIAL ?? "pri_01jyz9dqqtyb4e0mn1eftxqb0b", // DMV 7.99/week, 3-day trial
   oneTime: process.env.E2E_PRICE_ONE_TIME ?? "pri_01k0qxs10p01bkbmmt0fecs6wn", // one-time 19.99
   weekly: process.env.E2E_PRICE_WEEKLY ?? "pri_01jyjyrtgbz8jkj363qhqmzsdw", // DMV 7.99/week, no trial
+  paidTrial: process.env.E2E_PRICE_PAID_TRIAL ?? "pri_01m9hnv7bb6md8za9zff75k1nj", // 0.99 for 3 days, then 9.99/month
 };
 const CARDS = {
   success: "4242424242424242",
@@ -492,18 +493,25 @@ async function collectAfter(subscriptionId: string, after: number, untilEvent: s
   return events.map((w) => `${w.event_type}${w.entity_status ? `(${w.entity_status})` : ""}`).join(" → ");
 }
 
+type TotalsTransaction = Omit<Transaction, "details"> & { details?: { totals?: Record<string, string> } | null };
+
+/** The transaction carried by a stored transaction.* webhook. */
+async function webhookTransaction(webhookId: number): Promise<TotalsTransaction> {
+  const detail = await api<{ payload: { data: TotalsTransaction } }>("GET", `/webhooks/${webhookId}`);
+  return detail.payload.data;
+}
+
+function describeTransaction(txn: TotalsTransaction): string {
+  const t = txn.details?.totals ?? {};
+  return `${txn.id} origin=${txn.origin} total=${t.total} credit=${t.credit} credit_to_balance=${t.credit_to_balance} grand_total=${t.grand_total} earnings=${t.earnings}`;
+}
+
 /** origin + totals of the transaction a plan change created, or a note when there is none. */
 async function planChangeTransaction(subscriptionId: string, after: number): Promise<string> {
   const rows = await api<WebhookSummary[]>("GET", `/webhooks?event_type=transaction.created&subscription_id=${subscriptionId}&limit=20`);
   const created = rows.find((w) => w.id > after);
   if (!created) return "no transaction created";
-  const detail = await api<{ payload: { data: Transaction & { origin?: string; details?: { totals?: Record<string, string> } } } }>(
-    "GET",
-    `/webhooks/${created.id}`,
-  );
-  const txn = detail.payload.data;
-  const t = txn.details?.totals ?? {};
-  return `${txn.id} origin=${txn.origin} total=${t.total} credit=${t.credit} grand_total=${t.grand_total} earnings=${t.earnings}`;
+  return describeTransaction(await webhookTransaction(created.id));
 }
 
 async function changePlan(
@@ -556,10 +564,170 @@ async function runPlanChangesOnly() {
   for (const r of results) console.log(`${r.ok ? "✔" : "✘"} ${r.step}${r.detail ? `  — ${r.detail}` : ""}`);
 }
 
+// ---------------------------------------------------------------- downgrade credit
+// A prorated downgrade turns the unused time on the old plan into customer credit. Renewals of the
+// cheaper plan draw that credit down (grand_total 0) until it runs out and the card is charged.
+
+/** Most renewals to wait for; each is a real fast-forward (≥30 min), so the case can run for hours. */
+const MAX_CREDIT_RENEWALS = 6;
+
+/** Available credit per currency, in the lowest denomination (e.g. "USD 1199" = 11.99). */
+async function creditBalance(customerId: string): Promise<string> {
+  const res = await api<PaddleList<{ currency_code: string; balance: { available: string } }>>("POST", "/paddle/raw", {
+    method: "GET",
+    path: `/customers/${customerId}/credit-balances`,
+  });
+  return res.data.map((b) => `${b.currency_code} ${b.balance.available}`).join(", ") || "none";
+}
+
+/** Next renewal transaction (origin subscription_recurring); skips late webhooks of earlier changes. */
+async function waitForRenewal(subscriptionId: string, after: number, timeoutMs: number) {
+  const deadline = Date.now() + timeoutMs;
+  let mark = after;
+  for (;;) {
+    const remainingMs = Math.max(0, deadline - Date.now());
+    const hook = await waitForWebhook("transaction.completed", { subscription_id: subscriptionId }, { after: mark, timeoutMs: remainingMs });
+    const txn = await webhookTransaction(hook.id);
+    if (txn.origin === "subscription_recurring") return txn;
+    mark = hook.id;
+  }
+}
+
+async function runDowngradeCredit(browser: Browser) {
+  const testCase = "auto-plan-downgrade-credit";
+  const sub = await step(`checkout: ${testCase} sub`, () => subscribe(browser, testCase, testCase, PRICES.monthly, CARDS.success));
+  if (!sub) return;
+  const id = sub.subscriptionId;
+  const customerId = (await api<PaddleEntity<Subscription>>("GET", `/paddle/subscriptions/${id}`)).data.customer_id;
+
+  const downgraded = await step(`${testCase}: downgrade monthly → weekly (prorated_immediately)`, async () => {
+    const after = await lastWebhookId();
+    await subAction(id, "items", { items: [{ price_id: PRICES.weekly, quantity: 1 }], proration_billing_mode: "prorated_immediately" });
+    const sequence = await collectAfter(id, after, "subscription.updated");
+    const detail = `${sequence} | ${await planChangeTransaction(id, after)} | credit ${await creditBalance(customerId)}`;
+    log(`  ${testCase}: ${detail}`);
+    results.push({ step: `${testCase}: downgrade`, ok: true, detail });
+    return true;
+  });
+
+  if (downgraded) {
+    for (let n = 1; n <= MAX_CREDIT_RENEWALS; n++) {
+      const renewal = await step(`${testCase}: renewal ${n}`, async () => {
+        const after = await lastWebhookId();
+        await subAction(id, "fast-forward", { minutes: FAST_FORWARD_MINUTES });
+        const txn = await waitForRenewal(id, after, (FAST_FORWARD_MINUTES + TIMER_GRACE_MINUTES) * 60_000);
+        const detail = `${describeTransaction(txn)} | credit left ${await creditBalance(customerId)}`;
+        log(`  ${testCase}: renewal ${n}: ${detail}`);
+        results.push({ step: `${testCase}: renewal ${n} totals`, ok: true, detail });
+        return txn;
+      });
+      if (!renewal) break;
+      if (Number(renewal.details?.totals?.grand_total ?? 0) > 0) {
+        results.push({ step: `${testCase}: credit used up`, ok: true, detail: `card charged again on renewal ${n}` });
+        break;
+      }
+      if (n === MAX_CREDIT_RENEWALS) {
+        results.push({ step: `${testCase}: credit used up`, ok: false, detail: `card still not charged after ${n} renewals` });
+      }
+    }
+  }
+
+  await step(`cleanup: cancel ${testCase}`, async () => {
+    await label("auto-cleanup", id);
+    await subAction(id, "cancel", { effective_from: "immediately" });
+  });
+  await label("");
+}
+
+async function runDowngradeCreditOnly() {
+  log(`E2E run ${RUN_ID} (downgrade credit) against ${BASE}`);
+  const browser = await chromium.launch({ headless: true });
+  await runDowngradeCredit(browser);
+  await browser.close();
+  console.log("\n================ E2E REPORT (downgrade credit) ================");
+  for (const r of results) console.log(`${r.ok ? "✔" : "✘"} ${r.step}${r.detail ? `  — ${r.detail}` : ""}`);
+}
+
+// ---------------------------------------------------------------- paid trial
+// A paid trial is a price whose trial_period carries a unit_price: checkout charges that amount
+// right away for the trial period, then the subscription renews at the base unit_price.
+
+/** trial_period + line item amounts of a transaction, to tell a paid trial from a free one. */
+function describeTrialTransaction(txn: TotalsTransaction): string {
+  const raw = txn as unknown as {
+    billing_period?: { starts_at: string; ends_at: string } | null;
+    items?: { price?: { trial_period?: unknown; unit_price?: { amount: string } } }[];
+    details?: { line_items?: { unit_totals?: { subtotal: string }; totals?: { total: string } }[] };
+  };
+  const price = raw.items?.[0]?.price;
+  const line = raw.details?.line_items?.[0];
+  return [
+    describeTransaction(txn),
+    `billing_period=${raw.billing_period ? `${raw.billing_period.starts_at}..${raw.billing_period.ends_at}` : "null"}`,
+    `price.unit_price=${price?.unit_price?.amount} price.trial_period=${JSON.stringify(price?.trial_period)}`,
+    `line.unit_totals.subtotal=${line?.unit_totals?.subtotal} line.totals.total=${line?.totals?.total}`,
+  ].join(" | ");
+}
+
+async function runPaidTrial(browser: Browser) {
+  const testCase = "auto-paid-trial";
+  const after = await lastWebhookId();
+  const sub = await step(`checkout: ${testCase} sub`, () => subscribe(browser, testCase, testCase, PRICES.paidTrial, CARDS.success));
+  if (!sub) return;
+  const id = sub.subscriptionId;
+
+  const checkedOut = await step(`${testCase}: checkout transaction + subscription.trialing`, async () => {
+    const sequence = await collectAfter(id, after, "subscription.trialing");
+    const hook = await waitForWebhook("transaction.completed", { transaction_id: sub.checkoutTxnId }, { after });
+    const subscription = (await api<PaddleEntity<Subscription>>("GET", `/paddle/subscriptions/${id}`)).data as unknown as {
+      status: string;
+      items: { status: string; trial_dates: unknown }[];
+      next_billed_at: string | null;
+    };
+    const detail = [
+      sequence,
+      await webhookTransaction(hook.id).then(describeTrialTransaction),
+      `sub.status=${subscription.status} item.status=${subscription.items[0]?.status} trial_dates=${JSON.stringify(subscription.items[0]?.trial_dates)} next_billed_at=${subscription.next_billed_at}`,
+    ].join(" | ");
+    log(`  ${testCase}: ${detail}`);
+    results.push({ step: `${testCase}: checkout`, ok: true, detail });
+    return true;
+  });
+
+  if (checkedOut) {
+    await step(`${testCase}: trial ends → first renewal at base price`, async () => {
+      const mark = await lastWebhookId();
+      await subAction(id, "fast-forward", { minutes: FAST_FORWARD_MINUTES });
+      const txn = await waitForRenewal(id, mark, (FAST_FORWARD_MINUTES + TIMER_GRACE_MINUTES) * 60_000);
+      const sequence = await collectAfter(id, mark, "subscription.updated", 30_000);
+      const detail = `${sequence} | ${describeTrialTransaction(txn)}`;
+      log(`  ${testCase}: renewal: ${detail}`);
+      results.push({ step: `${testCase}: renewal`, ok: true, detail });
+    });
+  }
+
+  await step(`cleanup: cancel ${testCase}`, async () => {
+    await label("auto-cleanup", id);
+    await subAction(id, "cancel", { effective_from: "immediately" });
+  });
+  await label("");
+}
+
+async function runPaidTrialOnly() {
+  log(`E2E run ${RUN_ID} (paid trial) against ${BASE}`);
+  const browser = await chromium.launch({ headless: true });
+  await runPaidTrial(browser);
+  await browser.close();
+  console.log("\n================ E2E REPORT (paid trial) ================");
+  for (const r of results) console.log(`${r.ok ? "✔" : "✘"} ${r.step}${r.detail ? `  — ${r.detail}` : ""}`);
+}
+
 const MODES: Record<string, () => Promise<void>> = {
   chargebacks: runChargebacksOnly,
   "fails-later": runFailsLaterOnly,
   "invoice-sims": runInvoiceAndSimulationsOnly,
   "plan-change": runPlanChangesOnly,
+  "downgrade-credit": runDowngradeCreditOnly,
+  "paid-trial": runPaidTrialOnly,
 };
 await (MODES[process.argv[2] ?? ""] ?? main)();

@@ -47,12 +47,16 @@ bun scripts/e2e.ts fails-later    # chỉ renewal fail thật (thẻ 3184, có 3
 bun scripts/e2e.ts invoice-sims   # invoice thủ công + simulations
 bun scripts/e2e.ts chargebacks    # chargeback qua simulator (cần đã có ít nhất 1 refund thật)
 bun scripts/e2e.ts plan-change    # đổi plan: upgrade, downgrade, upgrade bị từ chối thanh toán (~8 phút)
+bun scripts/e2e.ts downgrade-credit  # downgrade rồi renew tới khi hết credit balance (~1–3 giờ)
+bun scripts/e2e.ts paid-trial     # paid trial: checkout trả giá trial, rồi renew giá gốc (~35–55 phút)
 ```
 
 - Checkout được thanh toán bằng Chromium headless trên trang `/checkout` (tự bấm Approve khi gặp 3DS giả lập).
 - Mỗi kịch bản gắn label `auto-*`; entity (`txn_`/`sub_`/`adj_`) được ghim vào label qua `PUT /api/v1/entity-labels/:id`, nên webhook đến muộn (renewal sau 30 phút) vẫn vào đúng test case.
 - Price mặc định là price của sandbox hiện tại; đổi bằng `E2E_PRICE_MONTHLY`, `E2E_PRICE_TRIAL`, `E2E_PRICE_ONE_TIME`, `E2E_PRICE_WEEKLY`.
 - **Đổi plan** dùng `prorated_immediately` như host: weekly → monthly (`auto-plan-upgrade`), monthly → weekly (`auto-plan-downgrade`), weekly → monthly với thẻ 3184 (`auto-plan-upgrade-payment-failed`). Report in thứ tự webhook và `origin`/totals của transaction do việc đổi plan tạo ra.
+- **Downgrade rồi tiêu hết credit** (`auto-plan-downgrade-credit`): monthly → weekly với `prorated_immediately`, phần thời gian chưa dùng của gói monthly thành credit balance của customer. Sau đó fast-forward từng kỳ renew (tối đa 6 kỳ, mỗi kỳ ≥ 30 phút) và in totals của transaction renewal (`credit`, `grand_total`) cùng credit còn lại, cho tới kỳ đầu tiên thẻ bị charge lại (`grand_total` > 0).
+- **Paid trial** (`auto-paid-trial`): price có `trial_period.unit_price` (mặc định $0.99 cho 3 ngày, rồi $9.99/tháng; đổi bằng `E2E_PRICE_PAID_TRIAL`). In transaction checkout (`grand_total` = giá trial, `billing_period` = kỳ trial) và `trial_period`, rồi fast-forward tới hết trial và in transaction renewal đầu tiên.
 - Simulator cần destination có traffic source `simulation`/`all`.
 - **Chargeback** không tạo được thật (action read-only, sandbox không có thẻ dispute): script gửi `adjustment.created` qua simulator với payload dựng từ một refund thật. Status/fee trong payload là giả định.
 - Báo cáo: `data/e2e-report-<run>.json`.

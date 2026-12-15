@@ -1,0 +1,96 @@
+{
+  "received_at": "2026-12-14T09:41:29.188Z",
+  "test_case": "auto-plan-downgrade-credit",
+  "signature_valid": true,
+  "response_status": 200,
+  "payload": {
+    "data": {
+      "id": "sub_01m9syv9v13kcapkpzcyx7twhc",
+      "items": [
+        {
+          "price": {
+            "id": "pri_01jyjypfts5zngzd3k5v7ry34q",
+            "name": "1 month plan",
+            "type": "standard",
+            "status": "active",
+            "quantity": {
+              "maximum": 999999,
+              "minimum": 1
+            },
+            "tax_mode": "internal",
+            "seller_id": "33429",
+            "created_at": "2025-06-25T07:09:07.289248Z",
+            "product_id": "pro_01jyjyjb1cxg9egj958zrmkgph",
+            "unit_price": {
+              "amount": "1999",
+              "currency_code": "USD"
+            },
+            "updated_at": "2025-07-18T01:20:48.323623Z",
+            "custom_data": null,
+            "description": "landing page",
+            "import_meta": null,
+            "trial_period": null,
+            "billing_cycle": {
+              "interval": "month",
+              "frequency": 1
+            },
+            "unit_price_overrides": []
+          },
+          "status": "active",
+          "product": {
+            "id": "pro_01jyjyjb1cxg9egj958zrmkgph",
+            "name": "DMV",
+            "type": "standard",
+            "status": "active",
+            "image_url": "",
+            "seller_id": "33429",
+            "created_at": "2025-06-25T07:06:51.308Z",
+            "updated_at": "2025-06-25T07:09:19.552Z",
+            "custom_data": null,
+            "description": "",
+            "tax_category": "standard",
+            "consents_required": []
+          },
+          "quantity": 1,
+          "recurring": true,
+          "created_at": "2026-12-14T09:41:24.449Z",
+          "updated_at": "2026-12-14T09:41:24.449Z",
+          "trial_dates": null,
+          "next_billed_at": "2027-01-14T09:41:24.023636Z",
+          "previously_billed_at": "2026-12-14T09:41:24.023636Z"
+        }
+      ],
+      "status": "active",
+      "discount": null,
+      "paused_at": null,
+      "address_id": "add_01m9syv270y2fmynjs30s6nyrh",
+      "created_at": "2026-12-14T09:41:24.449Z",
+      "started_at": "2026-12-14T09:41:24.023636Z",
+      "updated_at": "2026-12-14T09:41:24.449Z",
+      "business_id": null,
+      "canceled_at": null,
+      "custom_data": null,
+      "customer_id": "ctm_01m9syv0se5eb9v5e7v32afwx0",
+      "import_meta": null,
+      "billing_cycle": {
+        "interval": "month",
+        "frequency": 1
+      },
+      "currency_code": "USD",
+      "next_billed_at": "2027-01-14T09:41:24.023636Z",
+      "billing_details": null,
+      "collection_mode": "automatic",
+      "first_billed_at": "2026-12-14T09:41:24.023636Z",
+      "scheduled_change": null,
+      "consent_requirements": [],
+      "current_billing_period": {
+        "ends_at": "2027-01-14T09:41:24.023636Z",
+        "starts_at": "2026-12-14T09:41:24.023636Z"
+      }
+    },
+    "event_id": "evt_01m9syva01fmhc7z45c0yt1js8",
+    "event_type": "subscription.activated",
+    "occurred_at": "2026-12-14T09:41:24.609802Z",
+    "notification_id": "ntf_01m9syvaa3fnzt7g7bq46jjn4r"
+  }
+}

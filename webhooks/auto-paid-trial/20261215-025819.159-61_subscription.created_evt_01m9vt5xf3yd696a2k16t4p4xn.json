@@ -1,0 +1,108 @@
+{
+  "received_at": "2026-12-15T02:58:19.159Z",
+  "test_case": "auto-paid-trial",
+  "signature_valid": true,
+  "response_status": 200,
+  "payload": {
+    "data": {
+      "id": "sub_01m9vt5x4h4xfxscsm5ddbyvb5",
+      "items": [
+        {
+          "price": {
+            "id": "pri_01m9hnv7bb6md8za9zff75k1nj",
+            "name": null,
+            "type": "standard",
+            "status": "active",
+            "quantity": {
+              "maximum": 1,
+              "minimum": 1
+            },
+            "tax_mode": "internal",
+            "seller_id": "33429",
+            "created_at": "2026-12-11T04:30:09.259Z",
+            "product_id": "pro_01jzm2754tddxfkwp8ec61fpgq",
+            "unit_price": {
+              "amount": "999",
+              "currency_code": "USD"
+            },
+            "updated_at": "2026-12-11T04:31:23.861543Z",
+            "custom_data": null,
+            "description": "intro 50 50 ",
+            "import_meta": null,
+            "trial_period": {
+              "interval": "day",
+              "frequency": 3,
+              "unit_price": {
+                "amount": "99",
+                "currency_code": "USD"
+              },
+              "requires_payment_method": true
+            },
+            "billing_cycle": {
+              "interval": "month",
+              "frequency": 1
+            },
+            "unit_price_overrides": []
+          },
+          "status": "trialing",
+          "product": {
+            "id": "pro_01jzm2754tddxfkwp8ec61fpgq",
+            "name": "Carpass",
+            "type": "standard",
+            "status": "active",
+            "image_url": "",
+            "seller_id": "33429",
+            "created_at": "2025-07-08T03:45:35.386Z",
+            "updated_at": "2025-07-08T03:45:35.386Z",
+            "custom_data": null,
+            "description": "",
+            "tax_category": "standard",
+            "consents_required": []
+          },
+          "quantity": 1,
+          "recurring": true,
+          "created_at": "2026-12-15T02:58:17.873Z",
+          "updated_at": "2026-12-15T02:58:17.873Z",
+          "trial_dates": {
+            "ends_at": "2026-12-18T02:58:17.28145Z",
+            "starts_at": "2026-12-15T02:58:17.28145Z"
+          },
+          "next_billed_at": "2026-12-18T02:58:17.28145Z",
+          "previously_billed_at": null
+        }
+      ],
+      "status": "trialing",
+      "discount": null,
+      "paused_at": null,
+      "address_id": "add_01m9vt5n5ydsbncbe50jg0mb72",
+      "created_at": "2026-12-15T02:58:17.873Z",
+      "started_at": "2026-12-15T02:58:17.28145Z",
+      "updated_at": "2026-12-15T02:58:17.873Z",
+      "business_id": null,
+      "canceled_at": null,
+      "custom_data": null,
+      "customer_id": "ctm_01m9vt5mhg1cwfdd69hsvvng28",
+      "import_meta": null,
+      "billing_cycle": {
+        "interval": "month",
+        "frequency": 1
+      },
+      "currency_code": "USD",
+      "next_billed_at": "2026-12-18T02:58:17.28145Z",
+      "transaction_id": "txn_01m9vt5ngw50ezdk8pv32058ge",
+      "billing_details": null,
+      "collection_mode": "automatic",
+      "first_billed_at": null,
+      "scheduled_change": null,
+      "consent_requirements": [],
+      "current_billing_period": {
+        "ends_at": "2026-12-18T02:58:17.28145Z",
+        "starts_at": "2026-12-15T02:58:17.28145Z"
+      }
+    },
+    "event_id": "evt_01m9vt5xf3yd696a2k16t4p4xn",
+    "event_type": "subscription.created",
+    "occurred_at": "2026-12-15T02:58:18.211009Z",
+    "notification_id": "ntf_01m9vt5xvydn886jghwe9vfp4r"
+  }
+}
