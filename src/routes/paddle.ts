@@ -31,6 +31,7 @@ export const paddleRoutes = {
         mode: oneOf(b, "mode", ["checkout", "invoice"], "checkout"),
         countryCode: optStr(b, "countryCode") ?? "US",
         postalCode: optStr(b, "postalCode") ?? "10021",
+        ...(optStr(b, "discountId") ? { discountId: optStr(b, "discountId") } : {}),
       });
     }),
   },

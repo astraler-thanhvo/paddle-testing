@@ -69,6 +69,7 @@ export interface CreateTransactionInput {
   mode: "checkout" | "invoice";
   countryCode: string;
   postalCode: string;
+  discountId?: string;
 }
 
 export async function createTransaction(input: CreateTransactionInput) {
@@ -86,6 +87,7 @@ export async function createTransaction(input: CreateTransactionInput) {
     items: input.items,
     customer_id: customerId,
     address_id: addressId,
+    ...(input.discountId ? { discount_id: input.discountId } : {}),
     ...invoice,
   });
 }

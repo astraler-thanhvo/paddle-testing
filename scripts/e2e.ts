@@ -97,11 +97,12 @@ async function step<T>(name: string, fn: () => Promise<T>): Promise<T | undefine
   }
 }
 
-function createTransaction(key: string, priceId: string, mode: "checkout" | "invoice" = "checkout") {
+function createTransaction(key: string, priceId: string, mode: "checkout" | "invoice" = "checkout", discountId?: string) {
   return api<PaddleEntity<Transaction>>("POST", "/paddle/transactions", {
     email: `pt-auto+${RUN_ID}-${key}@example.com`,
     items: [{ price_id: priceId, quantity: 1 }],
     mode,
+    ...(discountId ? { discountId } : {}),
   }).then((r) => r.data);
 }
 
@@ -786,6 +787,101 @@ async function runNonSubscriptionOnly() {
   for (const r of results) console.log(`${r.ok ? "✔" : "✘"} ${r.step}${r.detail ? `  — ${r.detail}` : ""}`);
 }
 
+// ---------------------------------------------------------------- discount
+// A discount on the checkout transaction. With `recur` it also applies to renewals, for
+// `maximum_recurring_intervals` of them (null = forever); the first renewal without it is the
+// web equivalent of an intro offer converting to the standard price.
+
+const DISCOUNT_ID = process.env.E2E_DISCOUNT_ID ?? "dsc_01jzpf3a6b806ks3xm319sswb5";
+/** Renewals to follow at most; each is a real fast-forward (≥30 min). */
+const MAX_DISCOUNT_RENEWALS = 3;
+
+interface Discount {
+  id: string;
+  type: string;
+  amount: string;
+  currency_code: string | null;
+  recur: boolean;
+  maximum_recurring_intervals: number | null;
+  restrict_to: string[] | null;
+  status: string;
+}
+
+function describeDiscountTransaction(txn: TotalsTransaction): string {
+  const raw = txn as unknown as {
+    discount_id: string | null;
+    discount?: unknown;
+    details?: { line_items?: { totals?: Record<string, string> }[] };
+  };
+  const line = raw.details?.line_items?.[0]?.totals ?? {};
+  const t = txn.details?.totals ?? {};
+  return `${describeTransaction(txn)} | discount_id=${raw.discount_id} totals.discount=${t.discount} subtotal=${t.subtotal} tax=${t.tax} | line.discount=${line.discount} line.subtotal=${line.subtotal}`;
+}
+
+async function runDiscount(browser: Browser) {
+  const testCase = "auto-discount";
+  const discount = await step(`${testCase}: read ${DISCOUNT_ID}`, async () => {
+    const d = (await api<PaddleEntity<Discount>>("POST", "/paddle/raw", { method: "GET", path: `/discounts/${DISCOUNT_ID}` })).data;
+    const detail = `type=${d.type} amount=${d.amount} currency=${d.currency_code} recur=${d.recur} maximum_recurring_intervals=${d.maximum_recurring_intervals} restrict_to=${JSON.stringify(d.restrict_to)} status=${d.status}`;
+    log(`  ${testCase}: ${detail}`);
+    results.push({ step: `${testCase}: discount`, ok: true, detail });
+    return d;
+  });
+  if (!discount) return;
+
+  // A discount restricted to prices/products only applies to those; use its first restricted price.
+  const priceId = discount.restrict_to?.find((id) => id.startsWith("pri_")) ?? PRICES.monthly;
+  const after = await lastWebhookId();
+  const sub = await step(`checkout: ${testCase} sub (${priceId})`, async () => {
+    const txn = await createTransaction(testCase, priceId, "checkout", discount.id);
+    await label(testCase, txn.id);
+    const outcome = await payCheckout(browser, txn.id, CARDS.success);
+    if (outcome !== "completed") throw new Error(`checkout ${txn.id} ${outcome}`);
+    const created = await waitForWebhook("subscription.created", { transaction_id: txn.id });
+    const subscriptionId = created.entity_id!;
+    await label(testCase, subscriptionId);
+    const hook = await waitForWebhook("transaction.completed", { transaction_id: txn.id }, { after });
+    const subscription = (await api<PaddleEntity<Subscription>>("GET", `/paddle/subscriptions/${subscriptionId}`)).data as unknown as {
+      discount: unknown;
+    };
+    const detail = `${describeDiscountTransaction(await webhookTransaction(hook.id))} | subscription.discount=${JSON.stringify(subscription.discount)}`;
+    log(`  ${testCase}: ${subscriptionId}: ${detail}`);
+    results.push({ step: `${testCase}: checkout`, ok: true, detail });
+    return subscriptionId;
+  });
+  if (!sub) return;
+
+  // Follow renewals until one is billed without the discount, so the switch to full price is recorded.
+  const renewals = discount.recur ? Math.min((discount.maximum_recurring_intervals ?? MAX_DISCOUNT_RENEWALS) + 1, MAX_DISCOUNT_RENEWALS) : 1;
+  for (let n = 1; n <= renewals; n++) {
+    const renewal = await step(`${testCase}: renewal ${n}`, async () => {
+      const mark = await lastWebhookId();
+      await subAction(sub, "fast-forward", { minutes: FAST_FORWARD_MINUTES });
+      const txn = await waitForRenewal(sub, mark, (FAST_FORWARD_MINUTES + TIMER_GRACE_MINUTES) * 60_000);
+      const detail = describeDiscountTransaction(txn);
+      log(`  ${testCase}: renewal ${n}: ${detail}`);
+      results.push({ step: `${testCase}: renewal ${n} totals`, ok: true, detail });
+      return txn as unknown as { discount_id: string | null };
+    });
+    if (!renewal || renewal.discount_id == null) break;
+  }
+
+  await step(`cleanup: cancel ${testCase}`, async () => {
+    await label("auto-cleanup", sub);
+    await subAction(sub, "cancel", { effective_from: "immediately" });
+  });
+  await label("");
+}
+
+async function runDiscountOnly() {
+  log(`E2E run ${RUN_ID} (discount) against ${BASE}`);
+  const browser = await chromium.launch({ headless: true });
+  await runDiscount(browser);
+  await browser.close();
+  console.log("\n================ E2E REPORT (discount) ================");
+  for (const r of results) console.log(`${r.ok ? "✔" : "✘"} ${r.step}${r.detail ? `  — ${r.detail}` : ""}`);
+}
+
 const MODES: Record<string, () => Promise<void>> = {
   chargebacks: runChargebacksOnly,
   "fails-later": runFailsLaterOnly,
@@ -794,5 +890,6 @@ const MODES: Record<string, () => Promise<void>> = {
   "downgrade-credit": runDowngradeCreditOnly,
   "paid-trial": runPaidTrialOnly,
   "non-subscription": runNonSubscriptionOnly,
+  discount: runDiscountOnly,
 };
 await (MODES[process.argv[2] ?? ""] ?? main)();

@@ -50,6 +50,7 @@ bun scripts/e2e.ts plan-change    # đổi plan: upgrade, downgrade, upgrade b�
 bun scripts/e2e.ts downgrade-credit  # downgrade rồi renew tới khi hết credit balance (~1–3 giờ)
 bun scripts/e2e.ts paid-trial     # paid trial: checkout trả giá trial, rồi renew giá gốc (~35–55 phút)
 bun scripts/e2e.ts non-subscription  # mua 1 lần (price không có billing_cycle), giá gồm thuế và chưa gồm thuế (~2 phút)
+bun scripts/e2e.ts discount       # checkout có discount, renew tới kỳ đầu tiên không còn discount (~35 phút – 2 giờ)
 ```
 
 - Checkout được thanh toán bằng Chromium headless trên trang `/checkout` (tự bấm Approve khi gặp 3DS giả lập).
@@ -59,6 +60,7 @@ bun scripts/e2e.ts non-subscription  # mua 1 lần (price không có billing_cyc
 - **Downgrade rồi tiêu hết credit** (`auto-plan-downgrade-credit`): monthly → weekly với `prorated_immediately`, phần thời gian chưa dùng của gói monthly thành credit balance của customer. Sau đó fast-forward từng kỳ renew (tối đa 6 kỳ, mỗi kỳ ≥ 30 phút) và in totals của transaction renewal (`credit`, `grand_total`) cùng credit còn lại, cho tới kỳ đầu tiên thẻ bị charge lại (`grand_total` > 0).
 - **Paid trial** (`auto-paid-trial`): price có `trial_period.unit_price` (mặc định $0.99 cho 3 ngày, rồi $9.99/tháng; đổi bằng `E2E_PRICE_PAID_TRIAL`). In transaction checkout (`grand_total` = giá trial, `billing_period` = kỳ trial) và `trial_period`, rồi fast-forward tới hết trial và in transaction renewal đầu tiên.
 - **Mua 1 lần** (`auto-non-subscription-tax-included` / `-tax-excluded`): checkout price one-time với `tax_mode=internal` (thuế nằm trong giá, `total` = giá niêm yết) và `tax_mode=external` (thuế cộng thêm, `subtotal` = giá niêm yết). Kiểm tra transaction `completed` có `subscription_id = null` và không có webhook `subscription.*`. Đổi price bằng `E2E_PRICE_ONE_TIME`, `E2E_PRICE_ONE_TIME_TAX_EXCLUDED`.
+- **Discount** (`auto-discount`): đọc discount (`E2E_DISCOUNT_ID`, mặc định `dsc_01jzpf3a6b806ks3xm319sswb5`), checkout với `discount_id` (price đầu tiên trong `restrict_to` nếu discount bị giới hạn, không thì gói monthly). In `discount_id` và `totals.discount` của transaction checkout. Nếu discount `recur`, fast-forward tối đa 3 kỳ renew, dừng ở kỳ đầu tiên không còn discount (tương đương intro offer chuyển sang giá gốc).
 - Simulator cần destination có traffic source `simulation`/`all`.
 - **Chargeback** không tạo được thật (action read-only, sandbox không có thẻ dispute): script gửi `adjustment.created` qua simulator với payload dựng từ một refund thật. Status/fee trong payload là giả định.
 - Báo cáo: `data/e2e-report-<run>.json`.
