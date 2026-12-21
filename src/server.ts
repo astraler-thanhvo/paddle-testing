@@ -3,6 +3,8 @@ import checkout from "./dashboard/checkout.html";
 import dashboard from "./dashboard/index.html";
 import { collectorRoutes } from "./routes/collector";
 import { paddleRoutes } from "./routes/paddle";
+import { testerRoutes } from "./routes/tester";
+import tester from "./tester/index.html";
 
 const server = Bun.serve({
   port: config.port,
@@ -12,6 +14,8 @@ const server = Bun.serve({
     "/checkout": checkout,
     ...collectorRoutes,
     ...paddleRoutes,
+    "/tester": tester,
+    ...testerRoutes,
   },
   fetch: () => Response.json({ error: "not found" }, { status: 404 }),
   development: process.env.NODE_ENV !== "production" && { hmr: true, console: true },
@@ -19,4 +23,5 @@ const server = Bun.serve({
 
 console.log(`Paddle testing dashboard (${config.paddleEnv}) → ${server.url}`);
 console.log(`Webhook endpoint → ${server.url}api/v1/webhook`);
+console.log(`Tester console (own sandbox key) → ${server.url}tester`);
 if (!config.webhookSecret) console.warn("PADDLE_WEBHOOK_SECRET is not set: every webhook will be marked signature INVALID");

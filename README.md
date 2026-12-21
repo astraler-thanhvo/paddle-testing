@@ -37,6 +37,14 @@ Lưu ý của Paddle: không sửa được subscription khi renewal còn < 30 p
 
 Thẻ sandbox: `4242 4242 4242 4242` thành công · `4000 0000 0000 0002` bị từ chối · `4000 0027 6000 3184` lần đầu OK, các lần sau bị từ chối · `4000 0038 0000 0446` 3DS.
 
+## Tester console (`/tester`)
+
+Trang cho tester/dev của từng project tự thao tác trên **sandbox của họ**, như sandbox Apple/Google nhưng mỗi bước do tester bấm. Webhook đi tới notification destination của tài khoản họ (server host), không về collector này.
+
+- Tester nhập API key sandbox (`pdl_sdbx_apikey_…`), lưu ở localStorage. Paddle API không cho gọi từ trình duyệt (CORS), nên mỗi request đi qua `POST /api/v1/tester/paddle` kèm header `X-Paddle-Api-Key`. Server chỉ chuyển tiếp: không lưu, không ghi API log, từ chối key live và các endpoint ngoài danh sách cho phép.
+- Có sẵn body (tự tính, sửa được trước khi gửi) cho: fast-forward, cancel, pause, resume, remove scheduled change, refund full/partial, và chargeback giả lập (`adjustment.created` qua Simulator, dựng từ transaction tester nhập; destination phải nhận traffic `simulation`/`all`).
+- Liệt kê thẻ test ở trên.
+
 ## Test tự động (E2E)
 
 Cần server đang chạy và Paddle đang gửi webhook về `/api/v1/webhook`. Lần đầu cài trình duyệt headless: `bunx playwright install chromium`.
