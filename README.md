@@ -11,7 +11,7 @@ bun run typecheck
 `.env`:
 
 ```
-PADDLE_API_KEY=...            # sandbox API key (bắt buộc)
+PADDLE_API_KEY=...            # sandbox API key cho dashboard nội bộ (bỏ trống: chỉ /tester chạy)
 PADDLE_WEBHOOK_SECRET=...     # secret của notification destination trỏ về /api/v1/webhook
 PADDLE_CLIENT_TOKEN=test_...  # client-side token cho Paddle.js checkout
 # PADDLE_ENV=production       # mặc định sandbox

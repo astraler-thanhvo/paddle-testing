@@ -24,4 +24,5 @@ const server = Bun.serve({
 console.log(`Paddle testing dashboard (${config.paddleEnv}) → ${server.url}`);
 console.log(`Webhook endpoint → ${server.url}api/v1/webhook`);
 console.log(`Tester console (own sandbox key) → ${server.url}tester`);
+if (!config.apiKey) console.warn("PADDLE_API_KEY is not set: only /tester works (each tester brings their own key)");
 if (!config.webhookSecret) console.warn("PADDLE_WEBHOOK_SECRET is not set: every webhook will be marked signature INVALID");

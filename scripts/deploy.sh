@@ -12,10 +12,13 @@ HOST_PORT="${HOST_PORT:-3002}"
 docker stop "$CONTAINER" || true
 docker rm "$CONTAINER" || true
 docker rmi "$IMAGE" || true
+# The env file is optional: without PADDLE_* vars only the /tester page works.
+ENV_ARGS=()
+[ -f "$ENV_FILE" ] && ENV_ARGS=(--env-file "$ENV_FILE")
 # -e PORT overrides any PORT in the env file so it matches the published port.
 # Named volumes keep the SQLite db and webhook JSON files across deploys.
 docker run -d --name "$CONTAINER" -p "$HOST_PORT:3000" --network=hana --restart=always \
-  --env-file "$ENV_FILE" -e PORT=3000 \
+  ${ENV_ARGS[@]+"${ENV_ARGS[@]}"} -e PORT=3000 \
   -v paddle-testing-data:/app/data \
   -v paddle-testing-webhooks:/app/webhooks \
   "$IMAGE"

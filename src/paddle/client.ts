@@ -3,13 +3,14 @@
 // webhook payloads, which makes comparing them easier.
 
 import { config } from "../config";
-import { PaddleApiError } from "../errors";
+import { HttpError, PaddleApiError } from "../errors";
 import type { PaddleList } from "../shared/paddle-types";
 import { logApiCall } from "../store/api-calls";
 
 export type HttpMethod = "GET" | "POST" | "PATCH" | "DELETE";
 
 export async function paddleRequest<T>(method: HttpMethod, path: string, body?: unknown): Promise<T> {
+  if (!config.apiKey) throw new HttpError(503, "PADDLE_API_KEY is not set: the internal dashboard is disabled (use /tester)");
   const res = await fetch(config.paddleApiBase + path, {
     method,
     headers: { Authorization: `Bearer ${config.apiKey}`, "Content-Type": "application/json" },
