@@ -58,22 +58,22 @@ describe("chargebackAdjustment", () => {
       transaction_id: "txn_1",
       subscription_id: "sub_1",
       customer_id: "ctm_1",
-      totals: { total: "999", fee: "100", earnings: "817", retained_fee: "0", currency_code: "USD" },
-      payout_totals: { total: "999", chargeback_fee: { amount: "1500", original: null } },
+      totals: { total: "999", fee: "100", earnings: "817", retained_fee: "100", currency_code: "USD" },
+      payout_totals: { total: "999", chargeback_fee: { amount: "2000", original: null } },
       items: [{ item_id: "txnitm_1", type: "full", amount: "999" }],
     });
   });
 
-  test("reversals carry no chargeback fee", () => {
+  test("reversals carry a zero chargeback fee", () => {
     const adj = chargebackAdjustment(txn, "chargeback_reverse", "won", new Date(NOW));
-    expect(adj.payout_totals).not.toHaveProperty("chargeback_fee");
+    expect(adj.payout_totals).toMatchObject({ chargeback_fee: { amount: "0", original: null } });
   });
 
   test.each(["chargeback_reverse", "chargeback_warning_reverse"] as const)("%s sends every amount negative", (action) => {
     const negative = { subtotal: "-917", tax: "-82", total: "-999" };
     expect(chargebackAdjustment(txn, action, "won", new Date(NOW))).toMatchObject({
-      totals: { ...negative, fee: "-100", earnings: "-817", retained_fee: "0", currency_code: "USD" },
-      payout_totals: { ...negative, fee: "-100", earnings: "-817", retained_fee: "0" },
+      totals: { ...negative, fee: "-100", earnings: "-817", retained_fee: "-100", currency_code: "USD" },
+      payout_totals: { ...negative, fee: "-100", earnings: "-817", retained_fee: "-100" },
       items: [{ amount: "-999", totals: negative }],
       tax_rates_used: [{ tax_rate: "0.08875", totals: negative }],
     });

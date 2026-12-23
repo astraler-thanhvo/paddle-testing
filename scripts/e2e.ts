@@ -10,7 +10,7 @@
 import { chromium, type Browser, type Page } from "playwright";
 import type { CoverageResponse, WebhookSummary } from "../src/shared/types";
 import type { PaddleEntity, PaddleList, NotificationSetting, SimulationRun, Subscription, Transaction } from "../src/shared/paddle-types";
-import { signAmounts } from "../src/tester/bodies";
+import { CHARGEBACK_FEE_MINOR, signAmounts } from "../src/tester/bodies";
 
 const BASE = `http://localhost:${process.env.PORT ?? 3000}`;
 const RUN_ID = new Date().toISOString().slice(5, 16).replace(/[-:T]/g, ""); // MMDDHHmm
@@ -178,7 +178,11 @@ async function subscribe(browser: Browser, testCase: string, key: string, priceI
 const randomId = (prefix: string) =>
   prefix + "_" + Array.from(crypto.getRandomValues(new Uint8Array(26)), (b) => "0123456789abcdefghjkmnpqrstvwxyz"[b % 32]).join("");
 
-type AdjustmentPayload = Record<string, unknown> & { id: string; payout_totals?: Record<string, unknown> | null };
+type AdjustmentPayload = Record<string, unknown> & {
+  id: string;
+  totals: Record<string, unknown>;
+  payout_totals?: Record<string, unknown> | null;
+};
 
 /** Latest real adjustment.created payload (from a refund), used as the shape template. */
 async function adjustmentTemplate(): Promise<AdjustmentPayload> {
@@ -202,9 +206,12 @@ function chargebackAdjustment(template: AdjustmentPayload, action: string, reaso
     reason,
     created_at: now,
     updated_at: now,
+    // As in production: Paddle keeps its fee, and only the chargeback itself carries a dispute fee.
+    totals: { ...template.totals, retained_fee: template.totals.fee },
     payout_totals: template.payout_totals && {
       ...template.payout_totals,
-      ...(isChargeback ? { chargeback_fee: { amount: "1500", original: null } } : {}),
+      retained_fee: template.payout_totals.fee,
+      chargeback_fee: { amount: isChargeback ? CHARGEBACK_FEE_MINOR : "0", original: null },
     },
   };
   return signAmounts(adjustment, action);
@@ -220,7 +227,7 @@ async function runChargebacks() {
     ["auto-chargeback", [["chargeback", "fraudulent"]]],
     ["auto-chargeback-warning-then-chargeback", [["chargeback_warning", "fraudulent"], ["chargeback", "fraudulent"]]],
     ["auto-chargeback-warning-reversed", [["chargeback_warning", "fraudulent"], ["chargeback_warning_reverse", "warning withdrawn"]]],
-    ["auto-chargeback-reversed", [["chargeback", "product_not_received"], ["chargeback_reverse", "dispute won"]]],
+    ["auto-chargeback-reversed", [["chargeback", "product_not_received"], ["chargeback_reverse", "won dispute"]]],
   ];
   for (const [testCase, adjustments] of flows) {
     for (const [action, reason] of adjustments) {

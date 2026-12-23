@@ -108,8 +108,8 @@ export const CHARGEBACK_ACTIONS = [
   "chargeback_warning_reverse",
 ] as const;
 export type ChargebackAction = (typeof CHARGEBACK_ACTIONS)[number];
-/** Assumed dispute fee (minor units): a simulation carries whatever we send, nothing is billed. */
-const CHARGEBACK_FEE_MINOR = "1500";
+/** Dispute fee (minor units): production varies between 1500 and 2000; a simulation bills nothing. */
+export const CHARGEBACK_FEE_MINOR = "2000";
 
 const ID_ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
 export const randomId = (prefix: string) =>
@@ -154,7 +154,8 @@ export function chargebackAdjustment(
     ...pick(t),
     fee: t.fee ?? "0",
     earnings: t.earnings ?? "0",
-    retained_fee: "0",
+    // Paddle keeps its fee on a chargeback (production: retained_fee = fee).
+    retained_fee: t.fee ?? "0",
     currency_code: t.currency_code ?? txn.currency_code,
   });
   const addsFee = action === "chargeback" || action === "chargeback_warning";
@@ -180,7 +181,7 @@ export function chargebackAdjustment(
     totals: adjustmentTotals(totals),
     payout_totals: payout_totals && {
       ...adjustmentTotals(payout_totals),
-      ...(addsFee ? { chargeback_fee: { amount: CHARGEBACK_FEE_MINOR, original: null } } : {}),
+      chargeback_fee: { amount: addsFee ? CHARGEBACK_FEE_MINOR : "0", original: null },
     },
     tax_rates_used: line_items.map((li) => ({ tax_rate: li.tax_rate, totals: pick(li.totals) })),
     credit_applied_to_balance: null,
