@@ -69,6 +69,16 @@ describe("chargebackAdjustment", () => {
     expect(adj.payout_totals).not.toHaveProperty("chargeback_fee");
   });
 
+  test.each(["chargeback_reverse", "chargeback_warning_reverse"] as const)("%s sends every amount negative", (action) => {
+    const negative = { subtotal: "-917", tax: "-82", total: "-999" };
+    expect(chargebackAdjustment(txn, action, "won", new Date(NOW))).toMatchObject({
+      totals: { ...negative, fee: "-100", earnings: "-817", retained_fee: "0", currency_code: "USD" },
+      payout_totals: { ...negative, fee: "-100", earnings: "-817", retained_fee: "0" },
+      items: [{ amount: "-999", totals: negative }],
+      tax_rates_used: [{ tax_rate: "0.08875", totals: negative }],
+    });
+  });
+
   test("rejects a transaction without details", () => {
     expect(() => chargebackAdjustment({ ...txn, details: null }, "chargeback", "x")).toThrow("no details");
   });

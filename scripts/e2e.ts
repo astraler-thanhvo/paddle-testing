@@ -10,6 +10,7 @@
 import { chromium, type Browser, type Page } from "playwright";
 import type { CoverageResponse, WebhookSummary } from "../src/shared/types";
 import type { PaddleEntity, PaddleList, NotificationSetting, SimulationRun, Subscription, Transaction } from "../src/shared/paddle-types";
+import { signAmounts } from "../src/tester/bodies";
 
 const BASE = `http://localhost:${process.env.PORT ?? 3000}`;
 const RUN_ID = new Date().toISOString().slice(5, 16).replace(/[-:T]/g, ""); // MMDDHHmm
@@ -171,7 +172,8 @@ async function subscribe(browser: Browser, testCase: string, key: string, priceI
 // ---------------------------------------------------------------- chargebacks
 // Chargeback adjustments are read-only in the API (only Paddle creates them when a card issuer
 // reports a dispute) and sandbox has no dispute test card. So they are sent as single-event
-// simulations whose payload is a real refund adjustment with the action changed.
+// simulations whose payload is a real refund adjustment with the action changed (and the
+// amounts negated for a reversal).
 
 const randomId = (prefix: string) =>
   prefix + "_" + Array.from(crypto.getRandomValues(new Uint8Array(26)), (b) => "0123456789abcdefghjkmnpqrstvwxyz"[b % 32]).join("");
@@ -191,7 +193,7 @@ async function adjustmentTemplate(): Promise<AdjustmentPayload> {
 function chargebackAdjustment(template: AdjustmentPayload, action: string, reason: string): AdjustmentPayload {
   const now = new Date().toISOString();
   const isChargeback = action === "chargeback" || action === "chargeback_warning";
-  return {
+  const adjustment = {
     ...template,
     id: randomId("adj"),
     action,
@@ -205,6 +207,7 @@ function chargebackAdjustment(template: AdjustmentPayload, action: string, reaso
       ...(isChargeback ? { chargeback_fee: { amount: "1500", original: null } } : {}),
     },
   };
+  return signAmounts(adjustment, action);
 }
 
 async function runChargebacks() {

@@ -70,7 +70,7 @@ bun scripts/e2e.ts discount       # checkout có discount, renew tới kỳ đ�
 - **Mua 1 lần** (`auto-non-subscription-tax-included` / `-tax-excluded`): checkout price one-time với `tax_mode=internal` (thuế nằm trong giá, `total` = giá niêm yết) và `tax_mode=external` (thuế cộng thêm, `subtotal` = giá niêm yết). Kiểm tra transaction `completed` có `subscription_id = null` và không có webhook `subscription.*`. Đổi price bằng `E2E_PRICE_ONE_TIME`, `E2E_PRICE_ONE_TIME_TAX_EXCLUDED`.
 - **Discount** (`auto-discount`): đọc discount (`E2E_DISCOUNT_ID`, mặc định `dsc_01jzpf3a6b806ks3xm319sswb5`), checkout với `discount_id` (price đầu tiên trong `restrict_to` nếu discount bị giới hạn, không thì gói monthly). In `discount_id` và `totals.discount` của transaction checkout. Nếu discount `recur`, fast-forward tối đa 3 kỳ renew, dừng ở kỳ đầu tiên không còn discount (tương đương intro offer chuyển sang giá gốc).
 - Simulator cần destination có traffic source `simulation`/`all`.
-- **Chargeback** không tạo được thật (action read-only, sandbox không có thẻ dispute): script gửi `adjustment.created` qua simulator với payload dựng từ một refund thật. Status/fee trong payload là giả định.
+- **Chargeback** không tạo được thật (action read-only, sandbox không có thẻ dispute): script gửi `adjustment.created` qua simulator với payload dựng từ một refund thật. Status/fee trong payload là giả định. Với action `*_reverse`, các số tiền được đổi sang số âm như Paddle gửi thật.
 - Báo cáo: `data/e2e-report-<run>.json`.
 
 ## Cấu trúc

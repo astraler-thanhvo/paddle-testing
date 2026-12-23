@@ -115,9 +115,30 @@ const ID_ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
 export const randomId = (prefix: string) =>
   `${prefix}_${Array.from(crypto.getRandomValues(new Uint8Array(26)), (b) => ID_ALPHABET[b % 32]).join("")}`;
 
+const AMOUNT_KEYS = new Set(["amount", "subtotal", "tax", "total", "fee", "earnings", "retained_fee"]);
+
+/**
+ * Paddle signs adjustment amounts: positive for a refund or chargeback, negative for its reversal
+ * (see the credit_reverse example in https://developer.paddle.com/api-reference/adjustments/list-adjustments/).
+ * Returns `payload` with its amounts negated when `action` is a `*_reverse`, else unchanged.
+ */
+export function signAmounts<T extends Record<string, unknown>>(payload: T, action: string): T {
+  return action.endsWith("_reverse") ? (negateAmounts(payload) as T) : payload;
+}
+
+function negateAmounts(value: unknown, key = ""): unknown {
+  if (Array.isArray(value)) return value.map((v) => negateAmounts(v));
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, negateAmounts(v, k)]));
+  }
+  if (typeof value !== "string" || !AMOUNT_KEYS.has(key) || Number(value) === 0) return value;
+  return value.startsWith("-") ? value.slice(1) : `-${value}`;
+}
+
 /**
  * Chargebacks are read-only in the API and sandbox has no dispute card, so they can only be
- * sent as an adjustment.created simulation. The adjustment mirrors a full refund of `txn`.
+ * sent as an adjustment.created simulation. The adjustment mirrors a full refund of `txn`,
+ * with negative amounts for a reversal.
  */
 export function chargebackAdjustment(
   txn: TesterTransaction,
@@ -138,7 +159,7 @@ export function chargebackAdjustment(
   });
   const addsFee = action === "chargeback" || action === "chargeback_warning";
   const iso = now.toISOString();
-  return {
+  const adjustment = {
     id,
     action,
     type: "full",
@@ -166,6 +187,7 @@ export function chargebackAdjustment(
     created_at: iso,
     updated_at: iso,
   };
+  return signAmounts(adjustment, action);
 }
 
 export const createSimulation = (destinationId: string, payload: Record<string, unknown>, now = new Date()): PaddleCall => ({
