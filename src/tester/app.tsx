@@ -23,7 +23,7 @@ import {
 } from "./bodies";
 
 const KEY_STORAGE = "pt_tester_api_key";
-/** `/tester?dev` also shows pause/resume, which host apps don't support yet. */
+/** `/tester?dev` also shows pause/resume, which host apps don't support yet, and immediate cancel. */
 const DEV_MODE = new URLSearchParams(location.search).has("dev");
 
 function readKey(): string {
@@ -383,7 +383,7 @@ function EffectiveFromSelect(props: { value: EffectiveFrom; onChange: (v: Effect
   return (
     <select value={props.value} onChange={(e) => props.onChange(e.target.value as EffectiveFrom)}>
       <option value="next_billing_period">at period end (next_billing_period)</option>
-      <option value="immediately">immediately</option>
+      {DEV_MODE && <option value="immediately">immediately</option>}
     </select>
   );
 }
